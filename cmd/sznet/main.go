@@ -1,4 +1,4 @@
-// Command sznet runs the separate Phase 2 test network.
+// Command sznet runs the separate Phase 3 test network.
 package main
 
 import (
@@ -15,10 +15,13 @@ import (
 	"time"
 
 	"github.com/vishwas37/Sovereign-Zero/internal/cluster"
+	"github.com/vishwas37/Sovereign-Zero/internal/vault"
 	"github.com/vishwas37/Sovereign-Zero/ledger"
 )
 
-const usage = `sznet [-home .sznet] command
+const usage = `sznet [-home .sznet] [-pass-file FILE] [-observer] command
+  migrate NEW_HOME                        copy a stopped Phase 2 network
+  passwd client|observer|1|2|3|4           rewrap keys (optional -new-pass-file FILE)
   init [IP:PORT IP:PORT IP:PORT IP:PORT]   create four private test nodes
   run ID                                  start voter 1..4
   status                                  query all voters
@@ -30,11 +33,46 @@ const usage = `sznet [-home .sznet] command
   new NAME                                create a client wallet
   address NAME                            show a wallet address`
 
-func run(home string, args []string) error {
+func run(home, passFile, newFile string, observer bool, args []string) error {
 	if len(args) == 0 {
 		return errors.New(usage)
 	}
 	cmd, args := args[0], args[1:]
+	if observer && cmd != "status" && cmd != "verify" {
+		return errors.New("observer only supports status and verify")
+	}
+	pass, err := vault.Password(passFile, cmd == "init" || cmd == "migrate")
+	if err != nil {
+		return err
+	}
+	defer clear(pass)
+	if cmd == "migrate" && len(args) == 1 {
+		return cluster.Migrate(home, args[0], pass)
+	}
+	if cmd == "passwd" && len(args) == 1 {
+		var id uint64
+		switch args[0] {
+		case "observer":
+			id = cluster.Observer
+		case "client":
+		default:
+			id, err = strconv.ParseUint(args[0], 10, 64)
+			if err != nil || id < 1 || id > cluster.Count {
+				return errors.New(usage)
+			}
+		}
+		keys, err := cluster.Keys(home, id, pass)
+		if err != nil {
+			return err
+		}
+		defer keys.Close()
+		next, err := vault.Password(newFile, true)
+		if err != nil {
+			return err
+		}
+		defer clear(next)
+		return keys.Rewrap(next)
+	}
 	if cmd == "init" {
 		hosts := [cluster.Count]string{"127.0.0.1:18701", "127.0.0.1:18702", "127.0.0.1:18703", "127.0.0.1:18704"}
 		if len(args) == cluster.Count {
@@ -42,7 +80,7 @@ func run(home string, args []string) error {
 		} else if len(args) != 0 {
 			return errors.New(usage)
 		}
-		if err := cluster.Init(home, hosts); err != nil {
+		if err := cluster.Init(home, hosts, pass); err != nil {
 			return err
 		}
 		fmt.Println("Created four voters and disposable wallets in", home)
@@ -55,13 +93,13 @@ func run(home string, args []string) error {
 		}
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
-		return cluster.Run(ctx, home, id)
+		return cluster.Run(ctx, home, id, pass)
 	}
-	c, err := cluster.Load(home)
+	c, w, err := cluster.Client(home, observer, pass)
 	if err != nil {
 		return err
 	}
-	w := cluster.Wallet(home)
+	defer w.Keys.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	switch {
@@ -159,9 +197,12 @@ func submit(ctx context.Context, c cluster.Config, data []byte) error {
 
 func main() {
 	home := flag.String("home", ".sznet", "network directory")
+	passFile := flag.String("pass-file", "", "private passphrase file")
+	newFile := flag.String("new-pass-file", "", "private replacement passphrase file")
+	observer := flag.Bool("observer", false, "use read-only identity")
 	flag.Usage = func() { fmt.Fprintln(os.Stderr, usage) }
 	flag.Parse()
-	if err := run(*home, flag.Args()); err != nil {
+	if err := run(*home, *passFile, *newFile, *observer, flag.Args()); err != nil {
 		fmt.Fprintln(os.Stderr, "sznet:", strings.TrimSpace(err.Error()))
 		os.Exit(1)
 	}

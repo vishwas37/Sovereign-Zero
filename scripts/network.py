@@ -4,6 +4,7 @@
 from concurrent.futures import ThreadPoolExecutor
 import os
 import re
+import secrets
 import shutil
 import socket
 import subprocess
@@ -31,9 +32,13 @@ def exercise(base, binary):
     env = dict(os.environ, GORACE="atexit_sleep_ms=0 halt_on_error=1")
     client = base / "wallet"
     voters = range(1, 5)
+    secret = base / "test.pass"
+    secret.touch(mode=0o600)
+    secret.write_text(secrets.token_hex(32))
+    command = [binary, "-pass-file", secret]
 
     def cli(*args, data=None, reject=False):
-        p = subprocess.run([binary, "-home", client, *args], env=env, input=data,
+        p = subprocess.run([*command, "-home", client, *args], env=env, input=data,
                            text=True, capture_output=True, timeout=18)
         if (p.returncode != 0) != reject or "DATA RACE" in p.stderr:
             raise RuntimeError(f"{args} exit {p.returncode}: {p.stdout} {p.stderr}")
@@ -41,7 +46,7 @@ def exercise(base, binary):
 
     def start(i):
         with (base / f"{i}.log").open("a") as log:
-            active[i] = subprocess.Popen([binary, "-home", base / str(i), "run", str(i)],
+            active[i] = subprocess.Popen([*command, "-home", base / str(i), "run", str(i)],
                                          env=env, stdout=log, stderr=log)
 
     def stop(i, crash=False):
@@ -58,7 +63,12 @@ def exercise(base, binary):
         for i, p in active.items():
             if p.poll() is not None:
                 raise RuntimeError(f"node {i} exited {p.returncode}")
-        out = cli("status")
+        try:
+            out = cli("status")
+        except RuntimeError as err:
+            if "no reachable voters" in str(err):
+                return {}
+            raise
         rows = re.findall(r"node=(\d+) leader=(\d+) term=(\d+) height=(\d+) tip=(\w+)", out)
         return {int(i): (int(leader), int(term), int(h), tip)
                 for i, leader, term, h, tip in rows}
@@ -98,7 +108,7 @@ def exercise(base, binary):
         agree(2)
         start(leader)
         new = agree(2)
-        cli("verify")
+        cli("-observer", "verify")
         print("Former leader caught up. Removing two followers.", flush=True)
         payment = cli("sign", "alice", "bob", "1")
         offline = [i for i in voters if i != new][:2]
@@ -140,7 +150,7 @@ def exercise(base, binary):
         signed = [cli("sign", "alice", "bob", str(n)) for n in (10, 11)]
 
         def submit_once(raw):
-            return subprocess.run([binary, "-home", client, "submit"], env=env,
+            return subprocess.run([*command, "-home", client, "submit"], env=env,
                                   input=raw, text=True, capture_output=True, timeout=15)
 
         with ThreadPoolExecutor(max_workers=2) as workers:

@@ -1,4 +1,4 @@
-name: Ledger and four-node checks
+name: Encrypted ledger and four-node checks
 on: [push, pull_request]
 permissions:
   contents: read
@@ -10,6 +10,7 @@ jobs:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
         with:
           persist-credentials: false
+          fetch-depth: 0
       - uses: actions/setup-go@v6
         with:
           go-version: '1.27.x'
@@ -23,3 +24,8 @@ jobs:
         run: |
           go build -race -o sznet ./cmd/sznet
           python3 scripts/network.py ./sznet
+      - name: Migrate both legacy chains from the Phase 2 source
+        run: |
+          old=$(mktemp -d)
+          git archive 730d0cd170f1eab39f288a0c2e39e6d2cc592a2f | tar -x -C "$old"
+          python3 -B scripts/migration.py "$old"

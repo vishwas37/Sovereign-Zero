@@ -149,7 +149,7 @@ func (n *node) flush() error {
 	return nil
 }
 
-func Run(ctx context.Context, home string, id uint64) error {
+func Run(ctx context.Context, home string, id uint64, pass []byte) error {
 	if id < 1 || id > Count {
 		return errors.New("choose a voter from 1 to 4")
 	}
@@ -167,7 +167,18 @@ func Run(ctx context.Context, home string, id uint64) error {
 		return fmt.Errorf("voter directory locked: %w", err)
 	}
 	n := &node{id: id, cfg: cfg, dir: dir, inbox: make(chan *pb.Message, 64), payments: make(chan proposal, 8), failed: make(chan uint64, 16)}
-	if n.key, err = cfg.key(dir, id); err != nil {
+	keys, err := Keys(home, id, pass)
+	clear(pass)
+	if err != nil {
+		return err
+	}
+	if err = n.cfg.connect(id, keys); err != nil {
+		keys.Close()
+		return err
+	}
+	n.key, err = cfg.key(keys, id)
+	keys.Close()
+	if err != nil {
 		return err
 	}
 	if n.chain, err = cfg.Genesis.Open(); err != nil {
@@ -202,10 +213,10 @@ func Run(ctx context.Context, home string, id uint64) error {
 			go n.send(ctx, to, n.queues[to])
 		}
 	}
-	server := &http.Server{Handler: n.handler(), ReadHeaderTimeout: 2 * time.Second, ReadTimeout: 3 * time.Second, WriteTimeout: 6 * time.Second, IdleTimeout: 10 * time.Second, MaxHeaderBytes: 8192}
+	server := &http.Server{TLSConfig: n.cfg.server, Handler: n.handler(), ReadHeaderTimeout: 2 * time.Second, ReadTimeout: 3 * time.Second, WriteTimeout: 6 * time.Second, IdleTimeout: 10 * time.Second, MaxHeaderBytes: 8192}
 	defer server.Close()
 	stopped := make(chan error, 1)
-	go func() { stopped <- server.Serve(ln) }()
+	go func() { stopped <- server.ServeTLS(ln, "", "") }()
 	tick := time.NewTicker(100 * time.Millisecond)
 	defer tick.Stop()
 	for {

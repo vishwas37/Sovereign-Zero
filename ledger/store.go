@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"time"
+
+	"github.com/vishwas37/Sovereign-Zero/internal/vault"
 )
 
 const MaxRecord = 32 * 1024
@@ -19,7 +21,10 @@ var walletName = regexp.MustCompile("^[a-z][a-z0-9_-]{0,31}$")
 
 // Store assumes a trusted local filesystem with hard links. Keys are
 // deliberately separate from the public history and are not needed to replay.
-type Store struct{ Home string }
+type Store struct {
+	Home string
+	Keys *vault.Keys
+}
 
 func (s Store) blockPath(n uint64) string {
 	return filepath.Join(s.Home, "blocks", fmt.Sprintf("%020d.json", n))
@@ -56,16 +61,13 @@ func publish(path string, data []byte) error {
 	}
 	return nil
 }
-func read(path string, secret bool) ([]byte, error) {
+func read(path string) ([]byte, error) {
 	info, err := os.Lstat(path)
 	if err != nil {
 		return nil, err
 	}
 	if !info.Mode().IsRegular() || info.Size() > MaxRecord {
 		return nil, fmt.Errorf("invalid file %s", path)
-	}
-	if secret && info.Mode().Perm()&0077 != 0 {
-		return nil, errors.New("private seed permissions too broad, use chmod 600")
 	}
 	f, err := os.Open(path)
 	if err != nil {
@@ -92,7 +94,7 @@ func (s Store) create(name string) (*mldsa.PrivateKey, error) {
 	}
 	seed := key.Bytes()
 	defer clear(seed)
-	if err = publish(path, seed); err != nil {
+	if err = s.Keys.Put(filepath.Base(path), seed); err != nil {
 		return nil, err
 	}
 	return key, nil
@@ -102,7 +104,7 @@ func (s Store) key(name string) (*mldsa.PrivateKey, error) {
 	if err != nil {
 		return nil, err
 	}
-	seed, err := read(path, true)
+	seed, err := s.Keys.Get(filepath.Base(path))
 	if err != nil {
 		return nil, err
 	}
@@ -132,15 +134,18 @@ func (s Store) Resolve(name string) (string, error) {
 	}
 	return address(k.PublicKey().Bytes()), nil
 }
-func (s Store) Init() (*Chain, error) {
+func (s *Store) Init(pass []byte) (*Chain, error) {
 	if err := os.Mkdir(s.Home, 0700); err != nil {
 		return nil, fmt.Errorf("choose a new data directory: %w", err)
 	}
-	for _, sub := range []string{"keys", "blocks"} {
-		if err := os.Mkdir(filepath.Join(s.Home, sub), 0700); err != nil {
-			return nil, err
-		}
+	if err := os.Mkdir(filepath.Join(s.Home, "blocks"), 0700); err != nil {
+		return nil, err
 	}
+	keys, err := vault.Create(s.Home, "local", pass)
+	if err != nil {
+		return nil, err
+	}
+	s.Keys = keys
 	k, err := s.create("producer")
 	if err != nil {
 		return nil, err
@@ -181,7 +186,7 @@ func DecodeTransfer(data []byte) (Transfer, error) {
 }
 func (s Store) ReadBlock(height uint64) (Block, error) {
 	var b Block
-	raw, err := read(s.blockPath(height), false)
+	raw, err := read(s.blockPath(height))
 	if err != nil {
 		return b, err
 	}

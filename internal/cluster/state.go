@@ -5,13 +5,17 @@ import (
 	"bytes"
 	"crypto/mldsa"
 	"crypto/sha3"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"net/netip"
 	"os"
 	"path/filepath"
 
+	"github.com/vishwas37/Sovereign-Zero/internal/vault"
 	"github.com/vishwas37/Sovereign-Zero/ledger"
 	"go.etcd.io/raft/v3"
 	pb "go.etcd.io/raft/v3/raftpb"
@@ -23,6 +27,10 @@ const Count = ledger.Voters
 type Config struct {
 	Genesis ledger.Manifest
 	Hosts   [Count]string
+	Certs   [Count + 2][]byte
+	pins    [Count + 2]*x509.Certificate
+	clients [Count]*http.Client
+	server  *tls.Config
 }
 
 func nodeDir(home string, id uint64) string { return filepath.Join(home, fmt.Sprintf("node-%d", id)) }
@@ -40,17 +48,21 @@ func checkHosts(hosts [Count]string) error {
 	return nil
 }
 
-func Init(home string, hosts [Count]string) error {
+func Init(home string, hosts [Count]string, pass []byte) error {
 	if err := checkHosts(hosts); err != nil {
 		return err
 	}
 	if err := os.Mkdir(home, 0700); err != nil {
 		return err
 	}
+	cfg := Config{Hosts: hosts}
 	w := Wallet(home)
-	if err := os.MkdirAll(filepath.Join(w.Home, "keys"), 0700); err != nil {
+	var err error
+	w.Keys, err = cfg.provision(home, 0, pass)
+	if err != nil {
 		return err
 	}
+	defer w.Keys.Close()
 	a, err := w.NewWallet("alice")
 	if err != nil {
 		return err
@@ -58,10 +70,10 @@ func Init(home string, hosts [Count]string) error {
 	if _, err = w.NewWallet("bob"); err != nil {
 		return err
 	}
-	cfg := Config{Hosts: hosts, Genesis: ledger.Manifest{Version: ledger.NetworkVersion, Treasury: a, Supply: ledger.Supply}}
+	cfg.Genesis = ledger.Manifest{Version: ledger.NetworkVersion, Treasury: a, Supply: ledger.Supply}
 	for i := range Count {
-		dir := nodeDir(home, uint64(i+1))
-		if err = os.MkdirAll(filepath.Join(dir, "keys"), 0700); err != nil {
+		keys, err := cfg.provision(home, uint64(i+1), pass)
+		if err != nil {
 			return err
 		}
 		k, err := mldsa.GenerateKey(mldsa.MLDSA87())
@@ -70,7 +82,8 @@ func Init(home string, hosts [Count]string) error {
 		}
 		cfg.Genesis.Validators[i] = k.PublicKey().Bytes()
 		seed := k.Bytes()
-		err = os.WriteFile(filepath.Join(dir, "keys", "validator.seed"), seed, 0600)
+		err = keys.Put("validator.seed", seed)
+		keys.Close()
 		clear(seed)
 		if err != nil {
 			return err
@@ -86,6 +99,18 @@ func Init(home string, hosts [Count]string) error {
 			return err
 		}
 	}
+	return cfg.finish(home, pass)
+}
+
+func (cfg *Config) finish(home string, pass []byte) error {
+	observer, err := cfg.provision(home, Observer, pass)
+	if err != nil {
+		return err
+	}
+	observer.Close()
+	if err = cfg.parsePins(); err != nil {
+		return err
+	}
 	data, err := json.MarshalIndent(cfg, "", "  ")
 	if err != nil {
 		return err
@@ -94,6 +119,14 @@ func Init(home string, hosts [Count]string) error {
 }
 
 func Load(home string) (Config, error) {
+	c, err := readConfig(home)
+	if err != nil {
+		return c, err
+	}
+	err = c.parsePins()
+	return c, err
+}
+func readConfig(home string) (Config, error) {
 	var c Config
 	data, err := os.ReadFile(filepath.Join(home, "network.json"))
 	if err != nil {
@@ -108,16 +141,8 @@ func Load(home string) (Config, error) {
 	return c, checkHosts(c.Hosts)
 }
 
-func (c Config) key(dir string, id uint64) (*mldsa.PrivateKey, error) {
-	path := filepath.Join(dir, "keys", "validator.seed")
-	st, err := os.Lstat(path)
-	if err != nil {
-		return nil, err
-	}
-	if !st.Mode().IsRegular() || st.Mode().Perm()&0077 != 0 {
-		return nil, errors.New("validator seed requires a private regular file")
-	}
-	data, err := os.ReadFile(path)
+func (c Config) key(keys *vault.Keys, id uint64) (*mldsa.PrivateKey, error) {
+	data, err := keys.Get("validator.seed")
 	if err != nil {
 		return nil, err
 	}

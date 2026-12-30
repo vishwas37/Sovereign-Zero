@@ -5,7 +5,8 @@ umask 077
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 go build -trimpath -o "$tmp/sz" ./cmd/sz
-node() { "$tmp/sz" -home "$tmp/chain" "$@"; }
+head -c 32 /dev/urandom | od -An -tx1 | tr -d " \n" > "$tmp/secret"
+node() { "$tmp/sz" -pass-file "$tmp/secret" -home "$tmp/chain" "$@"; }
 node init
 node pay alice bob 250
 node sign bob alice 40 >"$tmp/payment"

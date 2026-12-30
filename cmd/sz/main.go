@@ -2,6 +2,7 @@
 package main
 
 import (
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -11,12 +12,15 @@ import (
 	"path/filepath"
 	"strconv"
 
+	"github.com/vishwas37/Sovereign-Zero/internal/vault"
 	"github.com/vishwas37/Sovereign-Zero/ledger"
 )
 
-const help = `SOVEREIGN ZERO   /   0.1.0   /   LOCAL TEST CHAIN
+const help = `SOVEREIGN ZERO   /   0.3.0   /   LOCAL TEST CHAIN
 
-Usage  sz [-home DIR] COMMAND
+Usage  sz [-home DIR] [-pass-file FILE] COMMAND
+  migrate NEW_HOME             Import a stopped legacy chain
+  passwd                       Change passphrase (optional -new-pass-file FILE)
 
   demo                         Run a disposable two-wallet chain
   init                         Create a chain, producer, alice and bob
@@ -30,7 +34,7 @@ Usage  sz [-home DIR] COMMAND
   status                       Replay and show chain ID, height and tip
   verify [EXPECTED_TIP]        Check history and an optional trusted tip
 
-SVRZ has no monetary value. Private seeds are unencrypted local test files.
+SVRZ has no monetary value. Use disposable keys and keep the passphrase safe.
 `
 
 func show(c *ledger.Chain) {
@@ -52,7 +56,10 @@ func demo() error {
 	}
 	defer os.RemoveAll(dir)
 	s := ledger.Store{Home: filepath.Join(dir, "chain")}
-	c, err := s.Init()
+	secret := []byte(rand.Text())
+	defer clear(secret)
+	c, err := s.Init(secret)
+	defer s.Keys.Close()
 	if err != nil {
 		return err
 	}
@@ -87,17 +94,45 @@ func demo() error {
 	}
 	return nil
 }
-func run(s ledger.Store, args []string) error {
+func run(s ledger.Store, passFile, newFile string, args []string) error {
 	if len(args) == 0 {
 		fmt.Print(help)
 		return nil
 	}
 	cmd, a := args[0], args[1:]
+	var pass []byte
+	var err error
+	switch cmd {
+	case "demo", "status", "verify", "block":
+	default:
+		pass, err = vault.Password(passFile, cmd == "init" || cmd == "migrate")
+		if err != nil {
+			return err
+		}
+		defer clear(pass)
+		if cmd != "init" && cmd != "migrate" {
+			s.Keys, err = vault.Open(s.Home, "local", pass)
+			if err != nil {
+				return err
+			}
+			defer s.Keys.Close()
+		}
+	}
 	switch {
 	case cmd == "demo" && len(a) == 0:
 		return demo()
+	case cmd == "migrate" && len(a) == 1:
+		return ledger.Migrate(s.Home, a[0], pass)
+	case cmd == "passwd" && len(a) == 0:
+		next, err := vault.Password(newFile, true)
+		if err != nil {
+			return err
+		}
+		defer clear(next)
+		return s.Keys.Rewrap(next)
 	case cmd == "init" && len(a) == 0:
-		c, err := s.Init()
+		c, err := s.Init(pass)
+		defer s.Keys.Close()
 		if err != nil {
 			return err
 		}
@@ -179,13 +214,15 @@ func run(s ledger.Store, args []string) error {
 }
 func main() {
 	home := flag.String("home", ".sovereign-zero", "private data directory")
+	passFile := flag.String("pass-file", "", "private passphrase file")
+	newFile := flag.String("new-pass-file", "", "private replacement passphrase file")
 	flag.Usage = func() { fmt.Print(help) }
 	flag.Parse()
 	if *home == "" {
 		fmt.Fprintln(os.Stderr, "empty data directory")
 		os.Exit(2)
 	}
-	if err := run(ledger.Store{Home: *home}, flag.Args()); err != nil {
+	if err := run(ledger.Store{Home: *home}, *passFile, *newFile, flag.Args()); err != nil {
 		fmt.Fprintln(os.Stderr, "sz:", err)
 		os.Exit(1)
 	}

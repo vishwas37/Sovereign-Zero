@@ -5,18 +5,23 @@ import (
 	"crypto/mldsa"
 	"encoding/json"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
+	"github.com/vishwas37/Sovereign-Zero/internal/vault"
 	"github.com/vishwas37/Sovereign-Zero/ledger"
 	"go.etcd.io/raft/v3"
 	pb "go.etcd.io/raft/v3/raftpb"
 	"google.golang.org/protobuf/proto"
 )
 
+var testPass = []byte("temporary test credentials")
+
 type lab struct {
+	wallet    ledger.Store
+	voter     *vault.Keys
 	home, dir string
 	cfg       Config
 	key       *mldsa.PrivateKey
@@ -27,10 +32,10 @@ func setup(t *testing.T) lab {
 	t.Helper()
 	home := filepath.Join(t.TempDir(), "net")
 	hosts := [Count]string{"127.0.0.1:18701", "127.0.0.1:18702", "127.0.0.1:18703", "127.0.0.1:18704"}
-	if err := Init(home, hosts); err != nil {
+	if err := Init(home, hosts, testPass); err != nil {
 		t.Fatal(err)
 	}
-	cfg, err := Load(home)
+	cfg, w, err := Client(home, false, testPass)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -39,11 +44,17 @@ func setup(t *testing.T) lab {
 		t.Fatal(err)
 	}
 	dir := nodeDir(home, 1)
-	key, err := cfg.key(dir, 1)
+	t.Cleanup(w.Keys.Close)
+	voter, err := Keys(home, 1, testPass)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return lab{home, dir, cfg, key, n}
+	t.Cleanup(voter.Close)
+	key, err := cfg.key(voter, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return lab{w, voter, home, dir, cfg, key, n}
 }
 
 func TestMembership(t *testing.T) {
@@ -53,10 +64,10 @@ func TestMembership(t *testing.T) {
 	if _, err := g.Open(); err == nil {
 		t.Fatal("repeated validator")
 	}
-	if err := Init(l.home, l.cfg.Hosts); err == nil {
+	if err := Init(l.home, l.cfg.Hosts, testPass); err == nil {
 		t.Fatal("overwrote existing cluster")
 	}
-	if _, err := l.cfg.key(l.dir, 2); err == nil {
+	if _, err := l.cfg.key(l.voter, 2); err == nil {
 		t.Fatal("wrong voter key")
 	}
 	for _, addr := range []string{"0.0.0.0:1090", "example.org:80", "8.8.8.8:80", "127.0.0.1:18702", "127.0.0.1:0"} {
@@ -115,7 +126,7 @@ func TestPeerPackets(t *testing.T) {
 
 func TestHistory(t *testing.T) {
 	l := setup(t)
-	tx, err := Wallet(l.home).SignAt(l.chain.Chain, "alice", "bob", 20)
+	tx, err := l.wallet.SignAt(l.chain.Chain, "alice", "bob", 20)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -204,10 +215,10 @@ func TestStaleStatus(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write(signed) }))
+	srv := serveTest(t, l, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write(signed) }))
 	defer srv.Close()
 	l.cfg.Hosts[0] = srv.Listener.Addr().String()
-	if _, err = l.cfg.Inspect(context.Background(), 1); err == nil {
+	if _, err = l.cfg.Inspect(context.Background(), 1); err == nil || !strings.Contains(err.Error(), "invalid status") {
 		t.Fatal("old signed status accepted")
 	}
 }

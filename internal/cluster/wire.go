@@ -70,18 +70,16 @@ func (c Config) incoming(chain string, id uint64, raw []byte) (*pb.Message, erro
 }
 
 // Never forward peer data or signed transactions to proxies or redirects.
-var client = &http.Client{
-	Transport:     &http.Transport{MaxConnsPerHost: 8, IdleConnTimeout: 15 * time.Second, MaxResponseHeaderBytes: 8192},
-	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	Timeout:       6 * time.Second,
-}
-
-func request(ctx context.Context, host, path string, data []byte) ([]byte, error) {
+func (c Config) request(ctx context.Context, id uint64, path string, data []byte) ([]byte, error) {
+	if id < 1 || id > Count || c.clients[id-1] == nil {
+		return nil, errors.New("TLS identity required")
+	}
+	host, client := c.Hosts[id-1], c.clients[id-1]
 	method := http.MethodGet
 	if data != nil {
 		method = http.MethodPost
 	}
-	req, err := http.NewRequestWithContext(ctx, method, "http://"+host+path, bytes.NewReader(data))
+	req, err := http.NewRequestWithContext(ctx, method, "https://"+host+path, bytes.NewReader(data))
 	if err != nil {
 		return nil, err
 	}
@@ -110,7 +108,7 @@ func (n *node) send(ctx context.Context, to uint64, q <-chan []byte) {
 			raw, err := seal(n.key, n.id, n.chain.ID(), "peer", data)
 			if err == nil {
 				call, cancel := context.WithTimeout(ctx, 350*time.Millisecond)
-				_, err = request(call, n.cfg.Hosts[to-1], "/raft", raw)
+				_, err = n.cfg.request(call, to, "/raft", raw)
 				cancel()
 			}
 			if err != nil {
@@ -132,7 +130,7 @@ func (n *node) handler() http.Handler {
 			return
 		}
 		m, err := n.cfg.incoming(n.chain.ID(), n.id, raw)
-		if err != nil {
+		if err != nil || int(m.GetFrom()) != n.cfg.authorize(r) {
 			http.Error(w, "invalid peer packet", 403)
 			return
 		}
@@ -194,6 +192,10 @@ func (n *node) handler() http.Handler {
 	})
 	slots := make(chan struct{}, 32)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if n.cfg.authorize(r) < 0 {
+			http.Error(w, "credential not authorized", 403)
+			return
+		}
 		select {
 		case slots <- struct{}{}:
 			defer func() { <-slots }()

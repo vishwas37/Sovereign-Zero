@@ -18,7 +18,7 @@ func must[T any](v T, err error) T {
 func fixture(t *testing.T) Store {
 	t.Helper()
 	s := Store{Home: filepath.Join(t.TempDir(), "data")}
-	must(s.Init())
+	must(s.Init([]byte("local test credentials")))
 	return s
 }
 func pay(s Store, from, to string, n uint64) *Chain {
@@ -174,7 +174,7 @@ func TestWalletFiles(t *testing.T) {
 	if _, err := s.NewWallet("alice"); err == nil {
 		t.Fatal("overwrote key")
 	}
-	if _, err := s.Init(); err == nil {
+	if _, err := s.Init([]byte("local test credentials")); err == nil {
 		t.Fatal("overwrote chain")
 	}
 	if _, err := s.NewWallet("../outside"); err == nil {

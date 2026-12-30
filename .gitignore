@@ -13,3 +13,10 @@ coverage.out
 **/raft.state
 **/raft.lock
 **/.raft-*
+*.szk
+*.pass
+*.passphrase
+
+.sznet-secure/
+.sovereign-zero-secure/
+**/__pycache__/

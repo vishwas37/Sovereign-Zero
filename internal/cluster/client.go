@@ -29,7 +29,7 @@ func (c Config) Inspect(ctx context.Context, id uint64) (Status, error) {
 	challenge := hex.EncodeToString(nonce[:])
 	ctx, cancel := context.WithTimeout(ctx, time.Second)
 	defer cancel()
-	data, err := request(ctx, c.Hosts[id-1], "/status?challenge="+challenge, nil)
+	data, err := c.request(ctx, id, "/status?challenge="+challenge, nil)
 	if err != nil {
 		return s, err
 	}
@@ -52,7 +52,7 @@ func (c Config) Replay(ctx context.Context, s Status) (*ledger.Network, error) {
 		return nil, errors.New("wrong network")
 	}
 	for i := uint64(1); i <= s.Height; i++ {
-		data, err := request(ctx, c.Hosts[s.ID-1], fmt.Sprintf("/block/%d", i), nil)
+		data, err := c.request(ctx, s.ID, fmt.Sprintf("/block/%d", i), nil)
 		if err != nil {
 			return nil, err
 		}
@@ -111,7 +111,7 @@ func (c Config) Submit(ctx context.Context, raw []byte) (*ledger.Network, error)
 	if err != nil {
 		return nil, err
 	}
-	block, err := request(ctx, c.Hosts[s.ID-1], "/submit", raw)
+	block, err := c.request(ctx, s.ID, "/submit", raw)
 	if err != nil {
 		return nil, err
 	}
