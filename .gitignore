@@ -1,0 +1,10 @@
+.sovereign-zero/
+**/keys/
+**/blocks/
+*.seed
+*.signed.json
+*.test
+coverage.out
+/sz
+/sz.exe
+/Sovereign-Zero
