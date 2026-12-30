@@ -99,7 +99,7 @@ func sign(key *mldsa.PrivateKey, v any, domain string) ([]byte, error) {
 }
 
 func (c *Chain) check(p Payment) (*mldsa.PublicKey, error) {
-	if c.producer == nil || p.Chain != c.id {
+	if c.id == "" || p.Chain != c.id {
 		return nil, errors.New("wrong chain")
 	}
 	key, err := mldsa.NewPublicKey(params, p.Key)
@@ -168,13 +168,7 @@ func (c *Chain) apply(b Block) error {
 		if err = c.validate(*h.Transfer); err != nil {
 			return err
 		}
-		p := h.Transfer.Payment
-		from := address(p.Key)
-		a, z := c.accounts[from], c.accounts[p.To]
-		a.Balance -= p.Amount
-		a.Nonce++
-		z.Balance += p.Amount
-		c.accounts[from], c.accounts[p.To] = a, z
+		c.move(h.Transfer.Payment)
 	}
 	c.tip, c.last, c.height = hash, h.Unix, h.Height
 	return nil
@@ -186,4 +180,14 @@ func (c *Chain) CheckTip(expected string) error {
 		return fmt.Errorf("checkpoint mismatch at height %d", c.height)
 	}
 	return nil
+}
+
+// move applies an already validated payment in either chain format.
+func (c *Chain) move(p Payment) {
+	from := address(p.Key)
+	a, z := c.accounts[from], c.accounts[p.To]
+	a.Balance -= p.Amount
+	a.Nonce++
+	z.Balance += p.Amount
+	c.accounts[from], c.accounts[p.To] = a, z
 }

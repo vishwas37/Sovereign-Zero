@@ -8,3 +8,8 @@ coverage.out
 /sz
 /sz.exe
 /Sovereign-Zero
+/sznet
+.sznet/
+**/raft.state
+**/raft.lock
+**/.raft-*

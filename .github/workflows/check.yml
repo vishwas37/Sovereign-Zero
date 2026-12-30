@@ -1,4 +1,4 @@
-name: Local chain checks
+name: Ledger and four-node checks
 on: [push, pull_request]
 permissions:
   contents: read
@@ -14,7 +14,12 @@ jobs:
         with:
           go-version: '1.27.x'
           cache: false
-      - run: test -z "$(gofmt -l cmd ledger)"
+      - run: test -z "$(gofmt -l cmd ledger internal)"
+      - run: go mod verify
       - run: go vet ./...
       - run: go test -race ./...
       - run: sh scripts/check.sh
+      - name: Exercise four nodes, failover and quorum loss
+        run: |
+          go build -race -o sznet ./cmd/sznet
+          python3 scripts/network.py ./sznet

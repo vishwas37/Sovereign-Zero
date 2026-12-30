@@ -1,0 +1,229 @@
+// Package cluster runs a fixed four-voter Raft lab on a trusted network.
+package cluster
+
+import (
+	"bytes"
+	"crypto/mldsa"
+	"crypto/sha3"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/netip"
+	"os"
+	"path/filepath"
+
+	"github.com/vishwas37/Sovereign-Zero/ledger"
+	"go.etcd.io/raft/v3"
+	pb "go.etcd.io/raft/v3/raftpb"
+	"google.golang.org/protobuf/proto"
+)
+
+const Count = ledger.Voters
+
+type Config struct {
+	Genesis ledger.Manifest
+	Hosts   [Count]string
+}
+
+func nodeDir(home string, id uint64) string { return filepath.Join(home, fmt.Sprintf("node-%d", id)) }
+func Wallet(home string) ledger.Store       { return ledger.Store{Home: filepath.Join(home, "client")} }
+
+func checkHosts(hosts [Count]string) error {
+	seen := map[string]bool{}
+	for _, h := range hosts {
+		ep, err := netip.ParseAddrPort(h)
+		if err != nil || ep.String() != h || !ep.Addr().Is4() || !(ep.Addr().IsLoopback() || ep.Addr().IsPrivate()) || ep.Port() == 0 || seen[h] {
+			return fmt.Errorf("need four distinct private or loopback IPv4 endpoints, got %q", h)
+		}
+		seen[h] = true
+	}
+	return nil
+}
+
+func Init(home string, hosts [Count]string) error {
+	if err := checkHosts(hosts); err != nil {
+		return err
+	}
+	if err := os.Mkdir(home, 0700); err != nil {
+		return err
+	}
+	w := Wallet(home)
+	if err := os.MkdirAll(filepath.Join(w.Home, "keys"), 0700); err != nil {
+		return err
+	}
+	a, err := w.NewWallet("alice")
+	if err != nil {
+		return err
+	}
+	if _, err = w.NewWallet("bob"); err != nil {
+		return err
+	}
+	cfg := Config{Hosts: hosts, Genesis: ledger.Manifest{Version: ledger.NetworkVersion, Treasury: a, Supply: ledger.Supply}}
+	for i := range Count {
+		dir := nodeDir(home, uint64(i+1))
+		if err = os.MkdirAll(filepath.Join(dir, "keys"), 0700); err != nil {
+			return err
+		}
+		k, err := mldsa.GenerateKey(mldsa.MLDSA87())
+		if err != nil {
+			return err
+		}
+		cfg.Genesis.Validators[i] = k.PublicKey().Bytes()
+		seed := k.Bytes()
+		err = os.WriteFile(filepath.Join(dir, "keys", "validator.seed"), seed, 0600)
+		clear(seed)
+		if err != nil {
+			return err
+		}
+	}
+	n, err := cfg.Genesis.Open()
+	if err != nil {
+		return err
+	}
+	for id := uint64(1); id <= Count; id++ {
+		s := disk{Chain: n.ID(), ID: id, Hard: &pb.HardState{Term: proto.Uint64(1), Commit: proto.Uint64(1)}}
+		if err = s.save(nodeDir(home, id)); err != nil {
+			return err
+		}
+	}
+	data, err := json.MarshalIndent(cfg, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(home, "network.json"), append(data, '\n'), 0600)
+}
+
+func Load(home string) (Config, error) {
+	var c Config
+	data, err := os.ReadFile(filepath.Join(home, "network.json"))
+	if err != nil {
+		return c, err
+	}
+	if err = json.Unmarshal(data, &c); err != nil {
+		return c, err
+	}
+	if _, err = c.Genesis.Open(); err != nil {
+		return c, err
+	}
+	return c, checkHosts(c.Hosts)
+}
+
+func (c Config) key(dir string, id uint64) (*mldsa.PrivateKey, error) {
+	path := filepath.Join(dir, "keys", "validator.seed")
+	st, err := os.Lstat(path)
+	if err != nil {
+		return nil, err
+	}
+	if !st.Mode().IsRegular() || st.Mode().Perm()&0077 != 0 {
+		return nil, errors.New("validator seed requires a private regular file")
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	defer clear(data)
+	k, err := mldsa.NewPrivateKey(mldsa.MLDSA87(), data)
+	if err != nil || !bytes.Equal(k.PublicKey().Bytes(), c.Genesis.Validators[id-1]) {
+		return nil, errors.New("validator seed mismatch")
+	}
+	return k, nil
+}
+
+// This small lab rewrites one atomic image instead of compacting its log.
+// Index 1 is the fixed membership snapshot. Never bootstrap a missing voter
+// file on restart: forgetting a vote can break the quorum invariant.
+type disk struct {
+	Chain   string
+	ID      uint64
+	Hard    *pb.HardState
+	Entries []*pb.Entry
+}
+
+func (s *disk) save(dir string) error {
+	data, err := json.Marshal(s)
+	if err != nil {
+		return err
+	}
+	sum := sha3.Sum384(data)
+	f, err := os.CreateTemp(dir, ".raft-")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name())
+	if _, err = f.Write(append(sum[:], data...)); err == nil {
+		err = f.Sync()
+	}
+	if closeErr := f.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		return err
+	}
+	if err = os.Rename(f.Name(), filepath.Join(dir, "raft.state")); err != nil {
+		return err
+	}
+	d, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	defer d.Close()
+	return d.Sync()
+}
+
+func restore(dir string, id uint64, chain string) (*disk, *raft.MemoryStorage, error) {
+	data, err := os.ReadFile(filepath.Join(dir, "raft.state"))
+	if err != nil {
+		return nil, nil, err
+	}
+	bad := errors.New("invalid, corrupt or mismatched Raft state")
+	var s disk
+	if len(data) < 48 {
+		return nil, nil, bad
+	}
+	sum := sha3.Sum384(data[48:])
+	if !bytes.Equal(data[:48], sum[:]) || json.Unmarshal(data[48:], &s) != nil || s.ID != id || s.Chain != chain || s.Hard.GetCommit() < 1 || s.Hard.GetCommit() > uint64(len(s.Entries))+1 || s.Hard.GetVote() > Count || s.Hard.GetTerm() < 1 {
+		return nil, nil, bad
+	}
+	term := uint64(1)
+	for i, e := range s.Entries {
+		if e.GetIndex() != uint64(i+2) || e.GetTerm() < term || e.GetTerm() > s.Hard.GetTerm() || e.GetType() != pb.EntryNormal {
+			return nil, nil, bad
+		}
+		term = e.GetTerm()
+	}
+	ms := raft.NewMemoryStorage()
+	snap := &pb.Snapshot{Metadata: &pb.SnapshotMetadata{Index: proto.Uint64(1), Term: proto.Uint64(1), ConfState: &pb.ConfState{Voters: []uint64{1, 2, 3, 4}}}}
+	if err = ms.ApplySnapshot(snap); err != nil {
+		return nil, nil, err
+	}
+	if err = ms.Append(s.Entries); err != nil {
+		return nil, nil, err
+	}
+	return &s, ms, ms.SetHardState(s.Hard)
+}
+
+func (s *disk) persist(dir string, ms *raft.MemoryStorage, r raft.Ready) error {
+	if !raft.IsEmptySnap(r.Snapshot) {
+		return errors.New("unexpected snapshot")
+	}
+	if len(r.Entries) == 0 && raft.IsEmptyHardState(r.HardState) {
+		return nil
+	}
+	if len(r.Entries) > 0 {
+		first := r.Entries[0].GetIndex()
+		if first <= s.Hard.GetCommit() || first > uint64(len(s.Entries))+2 {
+			return errors.New("invalid log replacement")
+		}
+		s.Entries = append(s.Entries[:first-2], r.Entries...)
+	}
+	if !raft.IsEmptyHardState(r.HardState) {
+		s.Hard = r.HardState
+	}
+	if err := s.save(dir); err != nil {
+		return err
+	}
+	if err := ms.Append(r.Entries); err != nil {
+		return err
+	}
+	return ms.SetHardState(s.Hard)
+}

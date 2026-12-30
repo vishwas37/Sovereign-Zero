@@ -224,6 +224,14 @@ func (s Store) Sign(name, to string, amount uint64) (Transfer, error) {
 	if err != nil {
 		return Transfer{}, err
 	}
+	return s.SignAt(c, name, to, amount)
+}
+
+// SignAt signs against an explicitly replayed chain without accessing node keys.
+func (s Store) SignAt(c *Chain, name, to string, amount uint64) (Transfer, error) {
+	if name == "producer" || c == nil {
+		return Transfer{}, errors.New("invalid wallet or chain")
+	}
 	key, err := s.key(name)
 	if err != nil {
 		return Transfer{}, err
