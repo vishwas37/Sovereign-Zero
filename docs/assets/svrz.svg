@@ -1,0 +1,39 @@
+<svg xmlns:xlink="http://www.w3.org/1999/xlink" xmlns="http://www.w3.org/2000/svg" width="960" height="308" viewBox="0 0 960 308" role="img" aria-labelledby="title desc">
+  <title id="title">SVRZ · Three ledger states</title>
+  <desc id="desc">At genesis Alice owns all one million units. After she pays Bob 250 and he returns 40, Alice has 999,790 and Bob has 210. Each state totals one million.</desc>
+  <defs>
+    <linearGradient id="ink" x2="100%" y2="40%"><stop stop-color="#1a0e2c"/><stop offset="1" stop-color="#090910"/></linearGradient>
+    <linearGradient id="beam"><stop stop-color="#9662fc"/><stop offset=".55" stop-color="#d296ff"/><stop offset="1" stop-color="#ff8869"/></linearGradient>
+    <pattern id="grid" width="22" height="22" patternUnits="userSpaceOnUse"><circle cx="1" cy="1" r="1" fill="#ba99ff" opacity=".24"/></pattern>
+    <style>
+      svg{font-family:'DejaVu Sans',Arial,sans-serif;fill:#f8f6ff}
+      .label{font: bold 16px 'DejaVu Sans Mono',monospace;letter-spacing:2px;fill:#cfafff}
+      .event{font-size:21px;font-weight:bold}
+      .num{font: bold 23px 'DejaVu Sans Mono',monospace;text-anchor:end}
+      .name{font-size:20px;fill:#d5cfe0}
+    </style>
+  </defs>
+  <rect width="960" height="308" rx="18" fill="url(#ink)"/>
+  <path fill="url(#grid)" d="M0 0H960V93H0Z"/>
+  <text x="35" y="57" font-size="35" font-weight="bold" letter-spacing="-1">1,000,000 <tspan fill="#ce9dff">SVRZ</tspan></text>
+  <text x="925" y="51" text-anchor="end" class="label">FIXED SUPPLY  /  TEST UNITS</text>
+  <rect x="35" y="94" width="890" height="2" fill="url(#beam)"/>
+  <path fill="#cb9aff" d="M35 88h14v14H35z M349 88h14v14H349z"/>
+  <path fill="#ff967b" d="M663 88h14v14H663z"/>
+  <path d="M319 125v152 M633 125v152" stroke="#433651"/>
+  <g transform="translate(35 0)">
+    <text class="label" y="140">HEIGHT 00</text><text class="event" y="176">Genesis</text>
+    <text class="name" y="225">Alice</text><text x="253" y="225" class="num">1,000,000</text>
+    <text class="name" y="266">Bob</text><text x="253" y="266" class="num">0</text>
+  </g>
+  <g transform="translate(349 0)">
+    <text class="label" y="140">HEIGHT 01</text><text class="event" y="176">Alice sends 250</text>
+    <text class="name" y="225">Alice</text><text x="253" y="225" class="num">999,750</text>
+    <text class="name" y="266">Bob</text><text x="253" y="266" class="num">250</text>
+  </g>
+  <g transform="translate(663 0)">
+    <text class="label" y="140" style="fill:#ffab95">HEIGHT 02</text><text class="event" y="176">Bob returns 40</text>
+    <text class="name" y="225">Alice</text><text x="260" y="225" class="num">999,790</text>
+    <text class="name" y="266">Bob</text><text x="260" y="266" class="num">210</text>
+  </g>
+</svg>

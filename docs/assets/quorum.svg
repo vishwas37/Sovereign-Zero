@@ -1,0 +1,50 @@
+<svg xmlns:xlink="http://www.w3.org/1999/xlink" xmlns="http://www.w3.org/2000/svg" width="960" height="424" viewBox="0 0 960 424" role="img" aria-labelledby="title desc">
+  <title id="title">Raft failover in GitHub Actions run 52709850966</title>
+  <desc id="desc">Voter 1 leads at height 1. Voter 2 takes over and commits height 2. With two voters, progress stops. After a restart the chain reaches height 3. Voter 1 misses eight payments, rejoins and agrees with the others at height 12.</desc>
+  <defs>
+    <linearGradient id="ink" x2="100%" y2="70%"><stop stop-color="#1d102d"/><stop offset="1" stop-color="#08090f"/></linearGradient>
+    <g id="leader"><circle r="16" fill="#432033" stroke="#ff977d" stroke-width="1.5"/><path fill="#ffa28c" d="M0-8 8 0 0 8-8 0Z"/></g>
+    <g id="up"><circle r="8" fill="#cea4ff"/></g>
+    <g id="off"><path d="M-6-6 6 6M6-6-6 6" stroke="#9389a5" stroke-width="3" stroke-linecap="round"/></g>
+    <g id="all"><use xlink:href="#up" y="162"/><use xlink:href="#leader" y="205"/><use xlink:href="#up" y="248"/><use xlink:href="#up" y="291"/></g>
+    <g id="three"><use xlink:href="#off" y="162"/><use xlink:href="#leader" y="205"/><use xlink:href="#up" y="248"/><use xlink:href="#up" y="291"/></g>
+    <style>
+      svg{font:18px 'DejaVu Sans',Arial,sans-serif;fill:#efeafa}
+      .axis{font:bold 16px 'DejaVu Sans Mono',monospace;letter-spacing:1px;fill:#c9aedf}
+      .event{font-size:17px;font-weight:bold;text-anchor:middle}
+      .value{font:bold 22px 'DejaVu Sans Mono',monospace;text-anchor:middle}
+    </style>
+  </defs>
+  <rect width="960" height="424" rx="18" fill="url(#ink)"/>
+  <text x="30" y="48" style="font-size:25px;font-weight:bold">The quorum test</text>
+  <use xlink:href="#leader" x="553" y="41"/><text x="578" y="47">Leader</text>
+  <use xlink:href="#up" x="679" y="41"/><text x="698" y="47">Online</text>
+  <use xlink:href="#off" x="808" y="41"/><text x="827" y="47">Offline</text>
+  <path stroke="#423450" d="M28 73H932M28 324H932"/>
+  <rect x="483" y="84" width="108" height="298" rx="9" fill="#ff7957" opacity=".1"/>
+  <g class="event">
+    <text x="204" y="116">Paid</text><text x="315" y="116">Failover</text>
+    <text x="426" y="116">Rejoin</text><text x="537" y="116" fill="#ffac98">Paused</text>
+    <text x="648" y="116">Restart</text><text x="759" y="116">Behind</text><text x="870" y="116">Synced</text>
+  </g>
+  <g stroke="#3a2b49" stroke-dasharray="3 5"><path d="M135 162H920M135 205H920M135 248H920M135 291H920"/></g>
+  <g>
+    <text class="axis" x="30" y="168">VOTER 1</text><text class="axis" x="30" y="211">VOTER 2</text>
+    <text class="axis" x="30" y="254">VOTER 3</text><text class="axis" x="30" y="297">VOTER 4</text>
+    <text class="axis" x="30" y="363">HEIGHT</text>
+  </g>
+  <g transform="translate(204 0)">
+    <use xlink:href="#leader" y="162"/><use xlink:href="#up" y="205"/><use xlink:href="#up" y="248"/><use xlink:href="#up" y="291"/>
+  </g>
+  <use xlink:href="#three" x="315"/><use xlink:href="#all" x="426"/>
+  <g transform="translate(537 0)">
+    <use xlink:href="#off" y="162"/><use xlink:href="#up" y="205"/><use xlink:href="#off" y="248"/><use xlink:href="#up" y="291"/>
+  </g>
+  <use xlink:href="#all" x="648"/><use xlink:href="#three" x="759"/><use xlink:href="#all" x="870"/>
+  <g class="value">
+    <text x="204" y="364">1</text><text x="315" y="364">2</text><text x="426" y="364">2</text><text x="537" y="364" fill="#ffac98">2</text>
+    <text x="648" y="364">3</text><text x="759" y="364">12</text><text x="870" y="364">12</text>
+  </g>
+  <text x="30" y="402" style="font-size:15px;fill:#b2a7c5">Selected checkpoints from run 52709850966</text>
+  <text x="930" y="402" text-anchor="end" style="font:15px monospace;fill:#cda6ff">TIP  38bc7826671c40ec…</text>
+</svg>
