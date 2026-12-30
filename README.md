@@ -3,8 +3,10 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/vishwas37/Sovereign-Zero/actions/workflows/check.yml"><img src="https://github.com/vishwas37/Sovereign-Zero/actions/workflows/check.yml/badge.svg?branch=main" alt="Current GitHub Actions status on main"></a>
-  &nbsp; <kbd>PHASE 03</kbd> &nbsp; <kbd>GO 1.27+</kbd> &nbsp; <kbd>TEST NETWORK</kbd>
+  <a href="https://github.com/vishwas37/Sovereign-Zero/actions/workflows/check.yml"><img src="https://github.com/vishwas37/Sovereign-Zero/actions/workflows/check.yml/badge.svg?branch=main" alt="Current GitHub Actions status on main"></a><br>
+  <a href="#test-results"><img src="docs/assets/badges/phase.svg" alt="Phase 03"></a>&nbsp;
+  <a href="go.mod"><img src="docs/assets/badges/go.svg" alt="Go 1.27+"></a>&nbsp;
+  <a href="#network-communication"><img src="docs/assets/badges/test-network.svg" alt="Test Network"></a>
 </p>
 
 <p align="center">
