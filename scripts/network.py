@@ -2,7 +2,9 @@
 """Exercise four independent sznet processes on ephemeral loopback ports."""
 
 from concurrent.futures import ThreadPoolExecutor
+import json
 import os
+import urllib.request
 import re
 import secrets
 import shutil
@@ -86,7 +88,42 @@ def exercise(base, binary):
                     return lead
         raise RuntimeError(f"timeout waiting for height {height}: {rows}")
 
-    cli("init", *endpoints())
+    # Run the explorer with no client directory, signing keys or voter keys.
+    observer = base / "observer-home"
+    explorer = None
+    hosts = endpoints()
+    endpoint = endpoints()[0]
+    while endpoint in hosts:
+        endpoint = endpoints()[0]
+
+    def check_view(height, online, stale=False):
+        deadline = time.monotonic() + 16
+        while time.monotonic() < deadline:
+            if explorer.poll() is not None:
+                raise RuntimeError(f"explorer exited {explorer.returncode}")
+            try:
+                with urllib.request.urlopen(f"http://{endpoint}/snapshot.json", timeout=2) as r:
+                    view = json.load(r)
+            except OSError:
+                time.sleep(.2)
+                continue
+            history = view["history"]
+            if (view["mode"] == "live" and history and len(history["blocks"]) == height
+                    and bool(view["warning"]) == stale
+                    and sum(v["online"] for v in view["voters"]) == online):
+                if height and history["blocks"][0]["amount"] != 250:
+                    raise RuntimeError("explorer reported an incorrect payment")
+                if not stale and history["tip"] not in [v[3] for v in status().values()]:
+                    raise RuntimeError("explorer tip does not match network")
+                print(f"Explorer height={height} online={online} stale={stale}", flush=True)
+                return history["tip"]
+            time.sleep(.2)
+        raise RuntimeError("explorer failed to reflect voter state")
+
+    cli("init", *hosts)
+    observer.mkdir()
+    shutil.copy(client / "network.json", observer)
+    shutil.copytree(client / "observer", observer / "observer")
     for i in voters:
         home = base / str(i)
         home.mkdir()
@@ -96,6 +133,10 @@ def exercise(base, binary):
         for i in voters:
             start(i)
         agree(0)
+        with (base / "explorer.log").open("w") as log:
+            explorer = subprocess.Popen([*command, "-home", observer, "explore",
+                                         endpoint.split(":")[1]], env=env, stdout=log, stderr=log)
+        check_view(0, 4)
         first = cli("sign", "alice", "bob", "250")
         cli("submit", data=first)
         leader = agree(1)
@@ -106,6 +147,7 @@ def exercise(base, binary):
         agree(1)
         cli("pay", "bob", "alice", "40")
         agree(2)
+        tip = check_view(2, 3)
         start(leader)
         new = agree(2)
         cli("-observer", "verify")
@@ -121,6 +163,8 @@ def exercise(base, binary):
         rows = status()
         if set(rows) != set(active) or rows[new][0] == new or any(v[2] != 2 for v in rows.values()):
             raise RuntimeError(f"minority retained leadership or committed: {rows}")
+        if check_view(2, 2, stale=True) != tip:
+            raise RuntimeError("explorer lost its last verified tip")
         print("Two voters could not commit. Restarting all four from disk.", flush=True)
         for i in list(active):
             stop(i)
@@ -166,6 +210,10 @@ def exercise(base, binary):
         start(lagging)
         agree(12)
         cli("verify")
+        check_view(12, 4)
+        explorer.terminate()
+        if explorer.wait(timeout=8) != 0:
+            raise RuntimeError("explorer failed on shutdown")
         for i in list(active):
             stop(i)
         print("PASS  Election, transfer, replay rejection, failover, catch-up, "
@@ -175,6 +223,9 @@ def exercise(base, binary):
             print(path.name, path.read_text()[-1800:], file=sys.stderr)
         raise
     finally:
+        if explorer and explorer.poll() is None:
+            explorer.kill()
+            explorer.wait()
         for proc in active.values():
             proc.kill()
             proc.wait()

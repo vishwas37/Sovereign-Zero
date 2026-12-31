@@ -1,4 +1,4 @@
-// Command sznet runs the separate Phase 3 test network.
+// Command sznet runs the four-voter test network and its read-only explorer.
 package main
 
 import (
@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/vishwas37/Sovereign-Zero/internal/cluster"
+	"github.com/vishwas37/Sovereign-Zero/internal/explorer"
 	"github.com/vishwas37/Sovereign-Zero/internal/vault"
 	"github.com/vishwas37/Sovereign-Zero/ledger"
 )
@@ -24,6 +25,8 @@ const usage = `sznet [-home .sznet] [-pass-file FILE] [-observer] command
   passwd client|observer|1|2|3|4           rewrap keys (optional -new-pass-file FILE)
   init [IP:PORT IP:PORT IP:PORT IP:PORT]   create four private test nodes
   run ID                                  start voter 1..4
+  explore [PORT]                          open a local observer (default 8787)
+  explore-demo [PORT]                     browse the recorded sample offline
   status                                  query all voters
   verify                                  replay each history and compare
   pay FROM TO AMOUNT                      sign and submit a payment
@@ -38,8 +41,35 @@ func run(home, passFile, newFile string, observer bool, args []string) error {
 		return errors.New(usage)
 	}
 	cmd, args := args[0], args[1:]
+	if cmd == "explore" || cmd == "explore-demo" {
+		port := uint64(8787)
+		if len(args) == 1 {
+			var err error
+			port, err = strconv.ParseUint(args[0], 10, 16)
+			if err != nil || port == 0 {
+				return errors.New("expected port 1..65535")
+			}
+		} else if len(args) != 0 {
+			return errors.New(usage)
+		}
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		if cmd == "explore-demo" {
+			return explorer.Serve(ctx, uint16(port), nil)
+		}
+		pass, err := vault.Password(passFile, false)
+		if err != nil {
+			return err
+		}
+		c, _, err := cluster.Client(home, true, pass)
+		clear(pass)
+		if err != nil {
+			return err
+		}
+		return explorer.Serve(ctx, uint16(port), &c)
+	}
 	if observer && cmd != "status" && cmd != "verify" {
-		return errors.New("observer only supports status and verify")
+		return errors.New("observer only supports status, verify and the explorer")
 	}
 	pass, err := vault.Password(passFile, cmd == "init" || cmd == "migrate")
 	if err != nil {

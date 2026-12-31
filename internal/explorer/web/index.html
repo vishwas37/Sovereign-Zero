@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sovereign Zero · Explorer</title>
+<link rel="icon" href="zero.svg">
+<link rel="stylesheet" href="style.css">
+<script defer src="app.js"></script>
+</head>
+<body>
+<header><div class="wrap top">
+<a class="brand" href="#overview"><img src="zero.svg" alt="" width="39" height="39">Sovereign <span>Zero</span></a>
+<nav aria-label="Explorer"><a href="#overview">Overview</a><a href="#blocks">Blocks</a><a href="#transfers">Transfers</a><a href="#accounts">Accounts</a><a href="#voters">Voters</a></nav>
+<span class="tag" id="mode">Test network</span>
+</div></header>
+<main class="wrap">
+<section class="intro">
+<div><h1>Network overview</h1><div id="sync">Connecting to the observer…</div></div>
+<div class="search">
+<form role="search">
+<button aria-label="Search"><svg viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg></button>
+<input id="query" type="search" aria-label="Search by block number, hash or address" placeholder="Block, hash or address" autocomplete="off" maxlength="100" required>
+<kbd>/</kbd>
+</form>
+<div id="match" role="status" hidden></div>
+</div>
+</section>
+<div id="warning" role="status" hidden></div>
+<div id="content"><div class="empty">Waiting for a verified history…</div></div>
+<noscript>Enable JavaScript to explore this ledger.</noscript>
+<footer><span>Sovereign Zero &nbsp; / &nbsp; Phase 04</span><span>Test network · SVRZ has no monetary value</span></footer>
+</main>
+<dialog aria-labelledby="heading"><div id="details"></div></dialog>
+</body>
+</html>

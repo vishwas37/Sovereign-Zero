@@ -41,6 +41,10 @@ type Transfer struct {
 	Payment   Payment `json:"payment"`
 	Signature []byte  `json:"signature"`
 }
+
+// Sender returns the account derived from the payment public key.
+func (t Transfer) Sender() string { return address(t.Payment.Key) }
+
 type Header struct {
 	Height   uint64    `json:"height"`
 	Previous string    `json:"previous"`

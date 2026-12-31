@@ -4,12 +4,13 @@
 
 <p align="center">
   <a href="https://github.com/vishwas37/Sovereign-Zero/actions/workflows/check.yml"><img src="https://github.com/vishwas37/Sovereign-Zero/actions/workflows/check.yml/badge.svg?branch=main" alt="Current GitHub Actions status on main"></a><br>
-  <a href="#test-results"><img src="docs/assets/badges/phase.svg" alt="Phase 03"></a>&nbsp;
+  <a href="#block-explorer"><img src="docs/assets/badges/phase.svg" alt="Phase 04"></a>&nbsp;
   <a href="go.mod"><img src="docs/assets/badges/go.svg" alt="Go 1.27+"></a>&nbsp;
   <a href="#network-communication"><img src="docs/assets/badges/test-network.svg" alt="Test Network"></a>
 </p>
 
 <p align="center">
+  <a href="#block-explorer"><b>Explorer</b></a> ·
   <a href="#run-the-demo"><b>Run the demo</b></a> ·
   <a href="#the-svrz-token"><b>SVRZ</b></a> ·
   <a href="#network-communication"><b>Communication</b></a> ·
@@ -24,6 +25,27 @@ Sovereign Zero is a four-node blockchain lab written in Go. Send a signed paymen
 
 > [!IMPORTANT]
 > **SVRZ is a test token with no monetary value.** This unaudited project is for experiments on loopback or an isolated private network. Use disposable keys.
+
+## Block explorer
+
+**Phase 4** adds a read-only browser view of the four-voter ledger. Explore a recorded run from the repository root with Go 1.27+.
+
+```sh
+go run ./cmd/sznet explore-demo
+```
+
+Open **`http://127.0.0.1:8787/`**. The [recording](internal/explorer/web/snapshot.json) contains 24 blocks and eight accounts from a disposable local network. It needs no wallet, password or running voter. The binary serves all assets locally.
+
+**Find the handover.** Press `/`, enter `13` and follow the previous block link. Voter 04 signed block 12. After it stopped, voter 03 signed block 13. Open the transfer ID or either account to see how the payment fits into the ledger.
+
+| View | What to try |
+| --- | --- |
+| Overview | Select the last 8, 16 or 24 blocks and open a point on the volume chart. |
+| Blocks and transfers | Look up a height, block hash or transfer ID. Follow the previous hash back to genesis. |
+| Accounts | Check the treasury, balances, outgoing nonces and the history of each address. |
+| Voters | Compare signed tip reports, reported leaders and election terms. |
+
+For **live data**, [start the four voters](docs/operations.md#start-four-voters) and run `./sznet explore` with the observer passphrase. Three matching reports and a verified replay are required to display a new history. If agreement is lost, the explorer flags the last verified view as stale. The local HTTP port has no login. Keep it on a trusted machine. [Observer setup and trust limits](docs/operations.md#block-explorer)
 
 ## Run the demo
 
@@ -123,15 +145,16 @@ These links identify the algorithms and code in use. Sovereign Zero has no indep
 
 ## Test results
 
-**40 Go tests and subtests passed under the race detector** on [Phase 3 commit `868610a`](https://github.com/vishwas37/Sovereign-Zero/commit/868610aa757d31215bc8c4359e6109c37628e7bd). That count includes 19 top-level tests and 21 subtests. The process-level checks below ran separately.
+**44 Go tests and subtests passed under the race detector** in the Phase 4 local run, including 23 top-level tests and 21 subtests. The process-level checks run separately. See the [current CI status](https://github.com/vishwas37/Sovereign-Zero/actions/workflows/check.yml).
 
 | Suite | Result | What it checked |
 | --- | ---: | --- |
 | [Ledger](ledger/chain_test.go) | **22 passed** | Supply conservation, altered records, duplicate transfers, chain binding and concurrent writes |
 | [Cluster](internal/cluster/cluster_test.go) and [TLS](internal/cluster/tls_test.go) | **16 passed** | Voter identity, disk recovery, stale replies, certificate checks, role permissions and downgrade rejection |
 | [Key storage](internal/vault/vault_test.go) | **2 passed** | Incorrect passphrases, file permissions, modified ciphertext and passphrase changes |
+| [Explorer](internal/explorer/view_test.go) | **4 passed** | Matching reports, stale history, rollback detection, read-only routes and consistency of the recording |
 | [Single-node CLI](scripts/check.sh) | **Passed** | Restart, duplicate rejection and comparison with a trusted checkpoint |
-| [Four-node network](scripts/network.py) | **Passed** | Elections, failover, quorum loss, competing spends, restart and catch-up |
+| [Four-node network](scripts/network.py) | **Passed** | Elections, failover, quorum loss, competing spends, restart, catch-up and observer-only explorer recovery |
 | [Migration](scripts/migration.py) | **Passed** | Both legacy modes kept addresses and committed tips, accepted another transfer and changed passphrases |
 
 ### What happened when the leader stopped?

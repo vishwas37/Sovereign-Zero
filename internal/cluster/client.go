@@ -40,10 +40,24 @@ func (c Config) Inspect(ctx context.Context, id uint64) (Status, error) {
 	if p.Sender != id || json.Unmarshal(p.Data, &s) != nil || s.ID != id || s.Challenge != challenge || s.Chain != n.ID() {
 		return Status{}, errors.New("invalid status")
 	}
+	// A signed status can still contain an invalid tip. Never pass arbitrary
+	// voter strings to observers that expect a SHA3-384 identifier.
+	if len(s.Tip) != 96 || s.Leader > Count {
+		return Status{}, errors.New("invalid status fields")
+	}
+	if _, err := hex.DecodeString(s.Tip); err != nil {
+		return Status{}, errors.New("invalid status tip")
+	}
 	return s, nil
 }
 
 func (c Config) Replay(ctx context.Context, s Status) (*ledger.Network, error) {
+	return c.ReplayWith(ctx, s, nil)
+}
+
+// ReplayWith visits verified blocks in order. Discard all results if the
+// replay fails, including when the final hash differs from the signed tip.
+func (c Config) ReplayWith(ctx context.Context, s Status, visit func(ledger.NetworkHeader, string)) (*ledger.Network, error) {
 	n, err := c.Genesis.Open()
 	if err != nil {
 		return nil, err
@@ -58,6 +72,13 @@ func (c Config) Replay(ctx context.Context, s Status) (*ledger.Network, error) {
 		}
 		if err = n.Apply(data); err != nil {
 			return nil, fmt.Errorf("block %d: %w", i, err)
+		}
+		if visit != nil {
+			var b ledger.NetworkBlock
+			if err := json.Unmarshal(data, &b); err != nil {
+				return nil, err
+			}
+			visit(b.Header, n.Tip())
 		}
 	}
 	return n, n.CheckTip(s.Tip)

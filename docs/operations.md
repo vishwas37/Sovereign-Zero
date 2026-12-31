@@ -42,6 +42,25 @@ A node reports its current leader, election term, committed payment height and t
 
 **Try failover.** Stop the elected leader with Ctrl+C. Once the other three agree on a new leader, send a payment. Restart the old leader with its original `run` command and wait for the tip hashes to match. Run `./sznet verify` to replay all four histories. Stop each voter with Ctrl+C when finished. Use `run` to resume later.
 
+## Block explorer
+
+From the same directory as the binary, choose one command. Stop it with Ctrl+C. An optional port follows the command, for example `./sznet explore 9090`.
+
+| Command | Input | Behaviour |
+| --- | --- | --- |
+| `./sznet explore-demo` | Embedded summary from a disposable network | No credentials or voter connections. The recording stays fixed. |
+| `./sznet explore` | The observer in the default home | Prompts for the observer passphrase. Reads live voter reports. |
+| `./sznet -home /path/to/observer-home explore` | Only `network.json` and `observer/` in that directory | Same live view, with no wallet or voter files on the explorer host. |
+
+Visit `http://127.0.0.1:8787/` in a browser on the same computer. Keep the terminal open. In a separate terminal with the wallet home, run `./sznet pay alice bob 25` on a fresh network. Once the voters agree, open block 1 and follow the recipient to see Bob’s 25 SVRZ. Search accepts a height (including 0 for genesis), a full identifier or a unique prefix with at least six hex digits. Addresses start with `sz1`.
+
+The observer challenges all four voters over authenticated TLS. Each polling cycle waits three seconds after the previous cycle. Three matching signed reports for the same chain, height and tip qualify a candidate. For a changed tip the observer replays the history from one matching voter, checking signatures, payments, hash links and the final tip. It can retry another matching voter within a 20-second cycle budget. An unchanged history is reused after fresh agreement. The leader label also requires three reports agreeing on the term and leader, including the leader itself.
+
+- **Stale data.** On disagreement or failed verification, the last verified history stays visible with a warning. Voter rows show the most recent poll. Until the first successful check, the explorer displays no ledger. A network error in the browser leaves the previous view visible with a warning.
+- **Trust boundary.** Matching reports are observations under the existing Raft crash-fault model. They do not prove Byzantine finality. The explorer rejects a rollback or conflicting extension relative to its in-memory tip. Restarting clears that memory. Retain an independent checkpoint for recovery.
+- **Privacy.** The browser receives a read-only projection at `GET /snapshot.json`. It contains addresses, amounts, block metadata and voter summaries. The observer credentials stay in Go. The HTTP listener binds only to IPv4 loopback and has no login. Other local processes and users can read the summaries. Do not forward the port or expose it through a proxy.
+- **Scope.** A transfer ID is the explorer’s SHA3-384 fingerprint of the canonical signed transfer JSON, independent of the enclosing block hash. Accounts include the treasury and addresses in committed payments. The browser derives balances from the summary. The recording omits signatures and cannot independently verify a ledger. Use `./sznet -observer verify` for a complete comparison of all four live histories.
+
 ## Wallet commands
 
 Try the following on a fresh running network.
