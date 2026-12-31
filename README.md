@@ -4,13 +4,14 @@
 
 <p align="center">
   <a href="https://github.com/vishwas37/Sovereign-Zero/actions/workflows/check.yml"><img src="https://github.com/vishwas37/Sovereign-Zero/actions/workflows/check.yml/badge.svg?branch=main" alt="Current GitHub Actions status on main"></a><br>
-  <a href="#block-explorer"><img src="docs/assets/badges/phase.svg" alt="Phase 04"></a>&nbsp;
+  <a href="#byzantine-fault-tolerance"><img src="docs/assets/badges/phase.svg" alt="Phase 05"></a>&nbsp;
   <a href="go.mod"><img src="docs/assets/badges/go.svg" alt="Go 1.27+"></a>&nbsp;
   <a href="#network-communication"><img src="docs/assets/badges/test-network.svg" alt="Test Network"></a>
 </p>
 
 <p align="center">
   <a href="https://sovereign-zero-lab-04.quicktoast8192.chatgpt.site"><b>Open Explorer ↗</b></a> ·
+  <a href="#byzantine-fault-tolerance"><b>Phase 5</b></a> ·
   <a href="#run-the-demo"><b>Run the demo</b></a> ·
   <a href="#the-svrz-token"><b>SVRZ</b></a> ·
   <a href="#network-communication"><b>Communication</b></a> ·
@@ -19,16 +20,37 @@
   <a href="docs/operations.md"><b>Operator guide</b></a>
 </p>
 
-**What happens if the node that recorded your payment disappears?**
+**Can you verify a payment after every validator has gone offline?**
 
-Sovereign Zero is a four-node blockchain lab written in Go. Send a signed payment, stop the elected leader, then watch the remaining three nodes elect a replacement and process the next payment. Bring the first node back and compare all four copies of the ledger, block by block.
+Sovereign Zero is a four-node blockchain lab written in Go. In Phase 5, save a payment history, shut down every node and check each block against three validators’ signatures. You can also run the original Raft network to watch a leader fail and its replacement take over.
 
 > [!IMPORTANT]
 > **SVRZ is a test token with no monetary value.** This unaudited project is for experiments on loopback or an isolated private network. Use disposable keys.
 
+## Byzantine fault tolerance
+
+**Phase 5** adds an experimental consensus mode for a fixed set of four validators. It assumes at most one faulty validator. Three distinct ML-DSA-87 signatures on the same block and round form the commit certificate. The wallet coordinates the votes. Each validator checks the evidence independently.
+
+From the repository root on Linux with Go 1.27+ and Python 3.9+, run the [four-process rehearsal](scripts/bft.py).
+
+```sh
+python3 -B scripts/bft.py
+```
+
+| Experiment | Expected result |
+| --- | --- |
+| Send 250 SVRZ, then stop voter 1 | The three remaining voters settle Bob’s 40 SVRZ return payment. |
+| Stop a second voter | A new payment cannot collect a quorum. |
+| Bring voters back | A returning voter imports missing certificates. Bob ends with 211 SVRZ after a final 1 SVRZ transfer. |
+| Shut down the network | A verifier with the trusted manifest and checkpoint accepts the exported history and rejects a duplicate signer. |
+
+Use `./sznet -home .sz-bft init-bft` to create a separate network. Existing `init` homes continue to use Raft. The hosted explorer shows the recorded Phase 4 run. The local explorer can follow either protocol.
+
+[Set up Phase 5](docs/bft.md) · [Verify a proof offline](docs/bft.md#offline-verification) · [Review the voting rules](docs/bft.md#voting-rules) · [Read the fault tests](internal/cluster/bft_test.go)
+
 ## Block explorer
 
-**[Open Sovereign Zero Explorer ↗](https://sovereign-zero-lab-04.quicktoast8192.chatgpt.site)** to browse 24 recorded blocks and eight accounts from a four-voter test run. No installation required.
+**[Open Sovereign Zero Explorer ↗](https://sovereign-zero-lab-04.quicktoast8192.chatgpt.site)** to browse 24 recorded blocks and eight accounts from the Phase 4 Raft network. No installation required.
 
 To run the same read-only **Phase 4** demo locally, use Go 1.27+ from the repository root.
 
@@ -94,7 +116,7 @@ Both accounts now have nonce `1`. Each wallet sent one payment. Receiving tokens
 
 ## Network communication
 
-The wallet, voters and read-only observer have distinct credentials. They communicate over **mutually authenticated HTTPS**. Each voter can become leader. The wallet discovers the current leader before submitting a transfer.
+The wallet, voters and read-only observer have distinct credentials. They communicate over **mutually authenticated HTTPS**. The diagram and steps below describe Raft. In [BFT mode](docs/bft.md#voting-rules), the client relays signed reports and votes between validators. No standing leader is required.
 
 <img src="docs/assets/communication.svg" width="100%" alt="A wallet submits a signed transfer to the elected leader. The leader exchanges Raft messages with three followers. An observer can read status and blocks from any voter.">
 
@@ -102,8 +124,9 @@ The wallet, voters and read-only observer have distinct credentials. They commun
 | --- | --- | --- |
 | `GET /status` | Wallet, observer | A fresh challenge and a signed reply with node ID, leader, term, chain ID, height and tip hash. |
 | `GET /block/{height}` | Wallet, observer | A committed block at height 1 or above. The trusted manifest supplies height 0. |
-| `POST /submit` | Wallet | One signed payment. The leader returns the signed block after commitment. |
-| `POST /raft` | Voters | Signed election, heartbeat and replication messages. The sender must match the TLS identity. |
+| `POST /bft/{step}` | Wallet, BFT only | Begin a round, prepare a candidate, collect commit votes or install a certificate. |
+| `POST /submit` | Wallet, Raft only | One signed payment. The leader returns the signed block after commitment. |
+| `POST /raft` | Raft voters | Signed election, heartbeat and replication messages. The sender must match the TLS identity. |
 
 ### From signature to commitment
 
@@ -130,7 +153,7 @@ A signature tells the verifier who authorised a payment. Encryption protects the
 | Passphrases | **Argon2id** | A fresh 16-byte salt, 64 MiB of memory, three passes and four lanes derive the key that protects the master key. |
 | Ledger integrity | **SHA3-384** | Each block commits to its predecessor. Replay checks the links, signatures, supply and account sequence. |
 
-**Where trust remains.** Raft tolerates crashes under the assumption that voters follow the protocol. It offers no Byzantine fault tolerance. A leader signature alone cannot prove majority agreement. Protect the genesis manifest, voter state and unlocked hosts. History and Raft logs are readable on disk, and network timing and endpoints remain visible.
+**Where trust remains.** Raft tolerates crashes under the assumption that voters follow the protocol. It offers no Byzantine fault tolerance. A leader signature alone cannot prove majority agreement. The separate BFT mode checks commit certificates and depends on durable voting state, independent validator keys and an available coordinator. Its protocol has no formal proof or independent audit. Protect the genesis manifest, voter state and unlocked hosts. History and Raft logs are readable on disk, and network timing and endpoints remain visible.
 
 Both CLIs prompt privately for passphrases. Initial setup uses one passphrase across the lab. [Separate the roles](docs/operations.md#key-management) before distributing directories. Certificates expire after one year and have no automatic renewal.
 
@@ -147,12 +170,14 @@ These links identify the algorithms and code in use. Sovereign Zero has no indep
 
 ## Test results
 
-**44 Go tests and subtests passed under the race detector** in the Phase 4 local run, including 23 top-level tests and 21 subtests. The process-level checks run separately. See the [current CI status](https://github.com/vishwas37/Sovereign-Zero/actions/workflows/check.yml).
+**49 Go tests and subtests passed under the race detector** in the Phase 5 local run, including 28 top-level tests and 21 subtests. The process-level checks run separately. See the [current CI status](https://github.com/vishwas37/Sovereign-Zero/actions/workflows/check.yml).
 
 | Suite | Result | What it checked |
 | --- | ---: | --- |
 | [Ledger](ledger/chain_test.go) | **22 passed** | Supply conservation, altered records, duplicate transfers, chain binding and concurrent writes |
 | [Cluster](internal/cluster/cluster_test.go) and [TLS](internal/cluster/tls_test.go) | **16 passed** | Voter identity, disk recovery, stale replies, certificate checks, role permissions and downgrade rejection |
+| [BFT protocol](internal/cluster/bft_test.go) | **5 passed** | Conflicting votes, restart safety, proof binding, storage failure and interrupted delivery |
+| [BFT network](scripts/bft.py) | **Passed** | Four processes, quorum loss, catch-up, preflight checks, explorer and offline verification |
 | [Key storage](internal/vault/vault_test.go) | **2 passed** | Incorrect passphrases, file permissions, modified ciphertext and passphrase changes |
 | [Explorer](internal/explorer/view_test.go) | **4 passed** | Matching reports, stale history, rollback detection, read-only routes and consistency of the recording |
 | [Single-node CLI](scripts/check.sh) | **Passed** | Restart, duplicate rejection and comparison with a trusted checkpoint |

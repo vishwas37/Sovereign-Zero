@@ -1,4 +1,4 @@
-// Package cluster runs a fixed four-voter Raft lab on a trusted network.
+// Package cluster runs fixed four-voter Raft and BFT labs on a trusted network.
 package cluster
 
 import (
@@ -49,6 +49,16 @@ func checkHosts(hosts [Count]string) error {
 }
 
 func Init(home string, hosts [Count]string, pass []byte) error {
+	return initNetwork(home, hosts, pass, ledger.NetworkVersion)
+}
+
+func InitBFT(home string, hosts [Count]string, pass []byte) error {
+	return initNetwork(home, hosts, pass, ledger.BFTVersion)
+}
+
+func (c Config) IsBFT() bool { return c.Genesis.Version == ledger.BFTVersion }
+
+func initNetwork(home string, hosts [Count]string, pass []byte, version string) error {
 	if err := checkHosts(hosts); err != nil {
 		return err
 	}
@@ -70,7 +80,7 @@ func Init(home string, hosts [Count]string, pass []byte) error {
 	if _, err = w.NewWallet("bob"); err != nil {
 		return err
 	}
-	cfg.Genesis = ledger.Manifest{Version: ledger.NetworkVersion, Treasury: a, Supply: ledger.Supply}
+	cfg.Genesis = ledger.Manifest{Version: version, Treasury: a, Supply: ledger.Supply}
 	for i := range Count {
 		keys, err := cfg.provision(home, uint64(i+1), pass)
 		if err != nil {
@@ -94,6 +104,13 @@ func Init(home string, hosts [Count]string, pass []byte) error {
 		return err
 	}
 	for id := uint64(1); id <= Count; id++ {
+		if cfg.IsBFT() {
+			s := bftDisk{Chain: n.ID(), ID: id}
+			if err := s.save(nodeDir(home, id)); err != nil {
+				return err
+			}
+			continue
+		}
 		s := disk{Chain: n.ID(), ID: id, Hard: &pb.HardState{Term: proto.Uint64(1), Commit: proto.Uint64(1)}}
 		if err = s.save(nodeDir(home, id)); err != nil {
 			return err
@@ -165,12 +182,16 @@ type disk struct {
 }
 
 func (s *disk) save(dir string) error {
+	return saveImage(dir, "raft", s)
+}
+
+func saveImage(dir, kind string, s any) error {
 	data, err := json.Marshal(s)
 	if err != nil {
 		return err
 	}
 	sum := sha3.Sum384(data)
-	f, err := os.CreateTemp(dir, ".raft-")
+	f, err := os.CreateTemp(dir, "."+kind+"-")
 	if err != nil {
 		return err
 	}
@@ -184,7 +205,7 @@ func (s *disk) save(dir string) error {
 	if err != nil {
 		return err
 	}
-	if err = os.Rename(f.Name(), filepath.Join(dir, "raft.state")); err != nil {
+	if err = os.Rename(f.Name(), filepath.Join(dir, kind+".state")); err != nil {
 		return err
 	}
 	d, err := os.Open(dir)

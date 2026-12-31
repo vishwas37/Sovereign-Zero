@@ -24,6 +24,7 @@ import (
 type Status struct {
 	ID, Leader, Term, Height uint64
 	Chain, Tip, Challenge    string
+	Prepared                 bool `json:",omitempty"`
 }
 type view struct {
 	Status
@@ -183,6 +184,9 @@ func Run(ctx context.Context, home string, id uint64, pass []byte) error {
 	}
 	if n.chain, err = cfg.Genesis.Open(); err != nil {
 		return err
+	}
+	if cfg.IsBFT() {
+		return runBFT(ctx, n)
 	}
 	n.log, n.mem, err = restore(dir, id, n.chain.ID())
 	if err != nil {

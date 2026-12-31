@@ -24,6 +24,8 @@ jobs:
         run: |
           go build -race -o sznet ./cmd/sznet
           python3 scripts/network.py ./sznet
+      - name: Exercise BFT quorum, recovery and offline proof verification
+        run: python3 -B scripts/bft.py ./sznet
       - name: Migrate both legacy chains from the Phase 2 source
         run: |
           old=$(mktemp -d)

@@ -11,6 +11,7 @@ import (
 	"math/big"
 	"net/http"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/vishwas37/Sovereign-Zero/internal/vault"
@@ -186,9 +187,11 @@ func (c Config) authorize(r *http.Request) int {
 	}
 	id := c.identity(r.TLS.PeerCertificates[0])
 	switch {
-	case r.URL.Path == "/raft" && id >= 1 && id <= Count:
+	case c.IsBFT() && r.Method == http.MethodPost && id == 0 && strings.HasPrefix(r.URL.Path, "/bft/"):
 		return id
-	case r.URL.Path == "/submit" && id == 0:
+	case !c.IsBFT() && r.URL.Path == "/raft" && id >= 1 && id <= Count:
+		return id
+	case !c.IsBFT() && r.URL.Path == "/submit" && id == 0:
 		return id
 	case r.Method == http.MethodGet && (id == 0 || id == Observer):
 		return id

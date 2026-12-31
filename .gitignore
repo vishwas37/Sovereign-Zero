@@ -20,3 +20,7 @@ coverage.out
 .sznet-secure/
 .sovereign-zero-secure/
 **/__pycache__/
+.sz-bft/
+**/bft.state
+**/.bft-*
+*.proof.json

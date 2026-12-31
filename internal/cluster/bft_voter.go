@@ -1,0 +1,323 @@
+package cluster
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha3"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strconv"
+	"sync"
+	"time"
+
+	"github.com/vishwas37/Sovereign-Zero/ledger"
+)
+
+// Only the authenticated wallet relays messages. Its choice of which three
+// signed reports to present is untrusted. A voter verifies the entire proof.
+type begin struct {
+	Height, Round uint64
+	Transaction   []byte
+}
+type report struct {
+	Height, Round uint64
+	Prepared      *ledger.Certificate
+}
+type response struct {
+	Report    []byte
+	Candidate []byte
+}
+type proposalProof struct {
+	Round   uint64
+	Reports [][]byte
+	Block   []byte
+}
+
+// Persist the promise before reporting, the prepare flag before signing,
+// and the highest prepared certificate before releasing a commit vote.
+type bftDisk struct {
+	Chain    string
+	ID       uint64
+	Records  [][]byte
+	Round    uint64
+	Voted    bool
+	Prepared *ledger.Certificate
+}
+
+func (d *bftDisk) save(dir string) error { return saveImage(dir, "bft", d) }
+
+type bftVoter struct {
+	mu     sync.Mutex
+	n      *node
+	d      bftDisk
+	halted bool
+}
+
+func restoreBFT(n *node) (*bftVoter, error) {
+	data, err := os.ReadFile(filepath.Join(n.dir, "bft.state"))
+	if err != nil {
+		return nil, err
+	}
+	v := &bftVoter{n: n}
+	d := &v.d
+	bad := errors.New("invalid or mismatched BFT state")
+	if len(data) < 48 {
+		return nil, bad
+	}
+	sum := sha3.Sum384(data[48:])
+	if !bytes.Equal(sum[:], data[:48]) || json.Unmarshal(data[48:], d) != nil || d.Chain != n.chain.ID() || d.ID != n.id || (d.Round == 0 && d.Voted) {
+		return nil, bad
+	}
+	for _, raw := range d.Records {
+		if err = n.chain.Apply(raw); err != nil {
+			return nil, err
+		}
+	}
+	if d.Prepared != nil && (d.Prepared.Round > d.Round || n.chain.CheckCertificate(*d.Prepared, ledger.Prepare) != nil) {
+		return nil, bad
+	}
+	return v, nil
+}
+
+func (v *bftVoter) persist() error {
+	if err := v.d.save(v.n.dir); err != nil {
+		// A failed directory sync leaves the durable outcome uncertain.
+		v.halted = true
+		return err
+	}
+	return nil
+}
+
+func (v *bftVoter) start(b begin) (response, error) {
+	n := v.n
+	if b.Height != n.chain.Height()+1 || b.Round <= v.d.Round {
+		return response{}, errors.New("stale height or round")
+	}
+	v.d.Round = b.Round
+	v.d.Voted = false
+	if err := v.persist(); err != nil {
+		return response{}, err
+	}
+	body, err := json.Marshal(report{b.Height, b.Round, v.d.Prepared})
+	if err != nil {
+		return response{}, err
+	}
+	proof, err := seal(n.key, n.id, n.chain.ID(), "bft-view", body)
+	if err != nil {
+		return response{}, err
+	}
+	// An invalid or missing new transaction cannot block a prepared recovery.
+	var candidate []byte
+	if tx, err := ledger.DecodeTransfer(b.Transaction); err == nil {
+		candidate, _ = n.chain.Propose(n.id, n.key, tx)
+	}
+	return response{proof, candidate}, nil
+}
+
+func (c Config) checkReport(n *ledger.Network, round uint64, raw []byte) (uint64, *ledger.Certificate, error) {
+	if len(raw) > 96<<10 {
+		return 0, nil, errors.New("oversized view report")
+	}
+	p, err := c.open(n.ID(), "bft-view", raw)
+	if err != nil {
+		return 0, nil, err
+	}
+	var r report
+	if json.Unmarshal(p.Data, &r) != nil || r.Round != round || r.Height != n.Height()+1 || round == 0 {
+		return 0, nil, errors.New("wrong view")
+	}
+	if r.Prepared != nil {
+		if r.Prepared.Round >= round {
+			return 0, nil, errors.New("impossible prepared round")
+		}
+		if err = n.CheckCertificate(*r.Prepared, ledger.Prepare); err != nil {
+			return 0, nil, err
+		}
+	}
+	return p.Sender, r.Prepared, nil
+}
+
+// The highest prepared certificate in a quorum of fresh promises controls
+// the proposal. An unsupported claim to a high round has no weight.
+func (c Config) required(n *ledger.Network, round uint64, reports [][]byte) ([]byte, error) {
+	if len(reports) != ledger.Quorum {
+		return nil, errors.New("need three view reports")
+	}
+	seen := map[uint64]bool{}
+	var best ledger.Certificate
+	for _, raw := range reports {
+		id, prepared, err := c.checkReport(n, round, raw)
+		if err != nil {
+			return nil, err
+		}
+		if seen[id] {
+			return nil, errors.New("duplicate report")
+		}
+		seen[id] = true
+		if prepared != nil && prepared.Round > best.Round {
+			best = *prepared
+		}
+	}
+	return best.Block, nil
+}
+
+func (v *bftVoter) prepare(p proposalProof) (ledger.Vote, error) {
+	n := v.n
+	if p.Round == 0 || v.d.Round != p.Round || v.d.Voted || (v.d.Prepared != nil && v.d.Prepared.Round == p.Round) {
+		return ledger.Vote{}, errors.New("round closed")
+	}
+	required, err := n.cfg.required(n.chain, p.Round, p.Reports)
+	if err != nil {
+		return ledger.Vote{}, err
+	}
+	if required != nil && !bytes.Equal(required, p.Block) {
+		return ledger.Vote{}, errors.New("must carry forward the prepared block")
+	}
+	if err = n.chain.CheckCandidate(p.Block); err != nil {
+		return ledger.Vote{}, err
+	}
+	v.d.Voted = true
+	if err = v.persist(); err != nil {
+		return ledger.Vote{}, err
+	}
+	return n.chain.Endorse(n.key, n.id, p.Round, p.Block, ledger.Prepare)
+}
+func (v *bftVoter) commit(q ledger.Certificate) (ledger.Vote, error) {
+	n := v.n
+	if q.Round != v.d.Round || (v.d.Prepared != nil && v.d.Prepared.Round >= q.Round) {
+		return ledger.Vote{}, errors.New("round closed")
+	}
+	if err := n.chain.CheckCertificate(q, ledger.Prepare); err != nil {
+		return ledger.Vote{}, err
+	}
+	v.d.Prepared = &q
+	if err := v.persist(); err != nil {
+		return ledger.Vote{}, err
+	}
+	return n.chain.Endorse(n.key, n.id, q.Round, q.Block, ledger.Commit)
+}
+func (v *bftVoter) install(raw []byte) error {
+	if err := v.n.chain.Apply(raw); err != nil {
+		return err
+	}
+	v.d.Records = append(v.d.Records, raw)
+	v.d.Round = 0
+	v.d.Voted = false
+	v.d.Prepared = nil
+	return v.persist()
+}
+
+func (v *bftVoter) handle(path string, raw []byte) (any, error) {
+	switch path {
+	case "/bft/begin":
+		var b begin
+		if json.Unmarshal(raw, &b) == nil {
+			return v.start(b)
+		}
+	case "/bft/prepare":
+		var p proposalProof
+		if json.Unmarshal(raw, &p) == nil {
+			return v.prepare(p)
+		}
+	case "/bft/commit":
+		var q ledger.Certificate
+		if json.Unmarshal(raw, &q) == nil {
+			return v.commit(q)
+		}
+	case "/bft/install":
+		return true, v.install(raw)
+	}
+	return nil, errors.New("invalid BFT request")
+}
+
+func (v *bftVoter) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	n := v.n
+	role := n.cfg.authorize(r)
+	if role != 0 && role != Observer {
+		http.Error(w, "forbidden", 403)
+		return
+	}
+	var raw []byte
+	if r.Method == http.MethodPost && role == 0 {
+		var err error
+		raw, err = io.ReadAll(http.MaxBytesReader(w, r.Body, limit))
+		if err != nil {
+			http.Error(w, "invalid size", 413)
+			return
+		}
+	} else if r.Method != http.MethodGet {
+		http.Error(w, "forbidden", 403)
+		return
+	}
+	data, err := v.process(r, raw)
+	if err != nil {
+		http.Error(w, "rejected", 409)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Content-Type", "application/json")
+	w.Write(data)
+}
+
+func (v *bftVoter) process(r *http.Request, raw []byte) ([]byte, error) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if v.halted {
+		return nil, errors.New("voter halted")
+	}
+	if r.Method == http.MethodPost {
+		result, err := v.handle(r.URL.Path, raw)
+		if err != nil {
+			return nil, err
+		}
+		return json.Marshal(result)
+	}
+	n := v.n
+	if r.URL.Path == "/status" {
+		s := Status{ID: n.id, Chain: n.chain.ID(), Tip: n.chain.Tip(), Height: n.chain.Height(), Term: v.d.Round, Prepared: v.d.Prepared != nil, Challenge: r.URL.Query().Get("challenge")}
+		if len(s.Challenge) > 64 {
+			return nil, errors.New("invalid challenge")
+		}
+		data, _ := json.Marshal(s)
+		return seal(n.key, n.id, s.Chain, "status", data)
+	}
+	if len(r.URL.Path) > 7 && r.URL.Path[:7] == "/block/" {
+		h, err := strconv.ParseUint(r.URL.Path[7:], 10, 64)
+		if err == nil && h > 0 && h <= n.chain.Height() {
+			return v.d.Records[h-1], nil
+		}
+	}
+	return nil, errors.New("invalid route")
+}
+
+func runBFT(ctx context.Context, n *node) error {
+	v, err := restoreBFT(n)
+	if err != nil {
+		return fmt.Errorf("restore BFT voter: %w", err)
+	}
+	ln, err := net.Listen("tcp4", n.cfg.Hosts[n.id-1])
+	if err != nil {
+		return err
+	}
+	server := &http.Server{TLSConfig: n.cfg.server, Handler: v, ReadHeaderTimeout: 2 * time.Second, ReadTimeout: 4 * time.Second, WriteTimeout: 6 * time.Second, IdleTimeout: 10 * time.Second, MaxHeaderBytes: 8192}
+	stopped := make(chan error, 1)
+	go func() { stopped <- server.ServeTLS(ln, "", "") }()
+	defer func() {
+		server.Close()
+		v.mu.Lock()
+		v.halted = true
+		v.mu.Unlock()
+	}()
+	select {
+	case <-ctx.Done():
+		return nil
+	case err := <-stopped:
+		return err
+	}
+}

@@ -70,15 +70,12 @@ func (c Config) ReplayWith(ctx context.Context, s Status, visit func(ledger.Netw
 		if err != nil {
 			return nil, err
 		}
-		if err = n.Apply(data); err != nil {
+		h, err := n.ApplyRecord(data)
+		if err != nil {
 			return nil, fmt.Errorf("block %d: %w", i, err)
 		}
 		if visit != nil {
-			var b ledger.NetworkBlock
-			if err := json.Unmarshal(data, &b); err != nil {
-				return nil, err
-			}
-			visit(b.Header, n.Tip())
+			visit(h, n.Tip())
 		}
 	}
 	return n, n.CheckTip(s.Tip)
@@ -99,11 +96,7 @@ func (c Config) Leader(ctx context.Context) (Status, error) {
 }
 
 func (c Config) Sign(ctx context.Context, w ledger.Store, from, to string, amount uint64) ([]byte, error) {
-	s, err := c.Leader(ctx)
-	if err != nil {
-		return nil, err
-	}
-	chain, err := c.Replay(ctx, s)
+	chain, err := c.Read(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -121,6 +114,12 @@ func (c Config) Sign(ctx context.Context, w ledger.Store, from, to string, amoun
 // Submit never automatically re-signs or retries. Verify the returned block
 // against the original transfer and a fresh signed tip before reporting it.
 func (c Config) Submit(ctx context.Context, raw []byte) (*ledger.Network, error) {
+	if c.IsBFT() {
+		if raw == nil {
+			return nil, errors.New("missing payment")
+		}
+		return c.submitBFT(ctx, raw)
+	}
 	if _, err := ledger.DecodeTransfer(raw); err != nil {
 		return nil, err
 	}

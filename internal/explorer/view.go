@@ -47,17 +47,22 @@ type history struct {
 	Blocks   []block `json:"blocks"`
 }
 type snapshot struct {
-	Mode     string               `json:"mode"`
-	Observed time.Time            `json:"observed"`
-	Verified time.Time            `json:"verified"`
-	Warning  string               `json:"warning"`
-	Voters   [cluster.Count]voter `json:"voters"`
-	History  *history             `json:"history"`
+	Consensus string               `json:"consensus"`
+	Mode      string               `json:"mode"`
+	Observed  time.Time            `json:"observed"`
+	Verified  time.Time            `json:"verified"`
+	Warning   string               `json:"warning"`
+	Voters    [cluster.Count]voter `json:"voters"`
+	History   *history             `json:"history"`
 }
 
 // Only the polling goroutine writes snapshots. Published histories are immutable.
 func poll(ctx context.Context, c source, m ledger.Manifest, last snapshot) snapshot {
 	v := snapshot{Mode: "live", History: last.History, Verified: last.Verified}
+	v.Consensus = "raft"
+	if m.Version == ledger.BFTVersion {
+		v.Consensus = "bft"
+	}
 	var reports [cluster.Count]cluster.Status
 	var wg sync.WaitGroup
 	for i := range reports {

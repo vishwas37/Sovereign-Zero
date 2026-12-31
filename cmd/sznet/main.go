@@ -23,7 +23,13 @@ import (
 const usage = `sznet [-home .sznet] [-pass-file FILE] [-observer] command
   migrate NEW_HOME                        copy a stopped Phase 2 network
   passwd client|observer|1|2|3|4           rewrap keys (optional -new-pass-file FILE)
-  init [IP:PORT IP:PORT IP:PORT IP:PORT]   create four private test nodes
+  init [IP:PORT IP:PORT IP:PORT IP:PORT]   create four private Raft voters
+  init-bft [IP:PORT IP:PORT IP:PORT IP:PORT] create a new BFT network
+  preflight                               compare BFT histories and check TLS pins
+  sync                                    catch up returning BFT voters
+  recover                                 finish a prepared BFT payment
+  proof                                   export certified history to stdout
+  check-proof TIP                         verify proof from stdin offline
   run ID                                  start voter 1..4
   explore [PORT]                          open a local observer (default 8787)
   explore-demo [PORT]                     browse the recorded sample offline
@@ -32,7 +38,7 @@ const usage = `sznet [-home .sznet] [-pass-file FILE] [-observer] command
   pay FROM TO AMOUNT                      sign and submit a payment
   sign FROM TO AMOUNT                     write a signed payment to stdout
   submit                                  read a signed payment from stdin
-  balance NAME_OR_ADDRESS                 read leader's signed history
+  balance NAME_OR_ADDRESS                 read verified account history
   new NAME                                create a client wallet
   address NAME                            show a wallet address`
 
@@ -68,10 +74,22 @@ func run(home, passFile, newFile string, observer bool, args []string) error {
 		}
 		return explorer.Serve(ctx, uint16(port), &c)
 	}
-	if observer && cmd != "status" && cmd != "verify" {
-		return errors.New("observer only supports status, verify and the explorer")
+	if cmd == "check-proof" && len(args) == 1 {
+		c, err := cluster.Load(home)
+		if err != nil {
+			return err
+		}
+		height, err := c.CheckProof(os.Stdin, args[0])
+		if err != nil {
+			return err
+		}
+		fmt.Printf("Verified BFT proof height=%d tip=%s\n", height, args[0])
+		return nil
 	}
-	pass, err := vault.Password(passFile, cmd == "init" || cmd == "migrate")
+	if observer && cmd != "status" && cmd != "verify" && cmd != "proof" && cmd != "preflight" {
+		return errors.New("observer only supports status, verify, preflight, proofs and the explorer")
+	}
+	pass, err := vault.Password(passFile, cmd == "init" || cmd == "init-bft" || cmd == "migrate")
 	if err != nil {
 		return err
 	}
@@ -103,14 +121,18 @@ func run(home, passFile, newFile string, observer bool, args []string) error {
 		defer clear(next)
 		return keys.Rewrap(next)
 	}
-	if cmd == "init" {
+	if cmd == "init" || cmd == "init-bft" {
 		hosts := [cluster.Count]string{"127.0.0.1:18701", "127.0.0.1:18702", "127.0.0.1:18703", "127.0.0.1:18704"}
 		if len(args) == cluster.Count {
 			copy(hosts[:], args)
 		} else if len(args) != 0 {
 			return errors.New(usage)
 		}
-		if err := cluster.Init(home, hosts, pass); err != nil {
+		initialize := cluster.Init
+		if cmd == "init-bft" {
+			initialize = cluster.InitBFT
+		}
+		if err := initialize(home, hosts, pass); err != nil {
 			return err
 		}
 		fmt.Println("Created four voters and disposable wallets in", home)
@@ -125,7 +147,7 @@ func run(home, passFile, newFile string, observer bool, args []string) error {
 		defer stop()
 		return cluster.Run(ctx, home, id, pass)
 	}
-	c, w, err := cluster.Client(home, observer, pass)
+	c, w, err := cluster.Client(home, observer || cmd == "proof" || cmd == "preflight", pass)
 	if err != nil {
 		return err
 	}
@@ -133,6 +155,23 @@ func run(home, passFile, newFile string, observer bool, args []string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	switch {
+	case cmd == "preflight" && len(args) == 0:
+		return c.Preflight(ctx, os.Stdout)
+	case cmd == "proof" && len(args) == 0:
+		return c.ExportProof(ctx, os.Stdout)
+	case cmd == "sync" && len(args) == 0:
+		if err := c.SyncBFT(ctx); err != nil {
+			return err
+		}
+		fmt.Println("All four BFT voters report the same tip")
+		return nil
+	case cmd == "recover" && len(args) == 0:
+		n, err := c.Recover(ctx)
+		if err != nil {
+			return err
+		}
+		fmt.Printf("Recovered height=%d tip=%s\n", n.Height(), n.Tip())
+		return nil
 	case (cmd == "verify" || cmd == "status") && len(args) == 0:
 		var tip string
 		count := 0
@@ -143,7 +182,11 @@ func run(home, passFile, newFile string, observer bool, args []string) error {
 				continue
 			}
 			count++
-			fmt.Printf("node=%d leader=%d term=%d height=%d tip=%s\n", id, s.Leader, s.Term, s.Height, s.Tip)
+			if c.IsBFT() {
+				fmt.Printf("node=%d mode=bft round=%d height=%d tip=%s prepared=%t\n", id, s.Term, s.Height, s.Tip, s.Prepared)
+			} else {
+				fmt.Printf("node=%d leader=%d term=%d height=%d tip=%s\n", id, s.Leader, s.Term, s.Height, s.Tip)
+			}
 			if cmd == "verify" {
 				if _, err = c.Replay(ctx, s); err != nil {
 					return err
@@ -180,11 +223,7 @@ func run(home, passFile, newFile string, observer bool, args []string) error {
 		if err != nil {
 			return err
 		}
-		s, err := c.Leader(ctx)
-		if err != nil {
-			return err
-		}
-		n, err := c.Replay(ctx, s)
+		n, err := c.Read(ctx)
 		if err != nil {
 			return err
 		}
