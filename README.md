@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="#block-explorer"><b>Explorer</b></a> ·
+  <a href="https://sovereign-zero-lab-04.quicktoast8192.chatgpt.site"><b>Open Explorer ↗</b></a> ·
   <a href="#run-the-demo"><b>Run the demo</b></a> ·
   <a href="#the-svrz-token"><b>SVRZ</b></a> ·
   <a href="#network-communication"><b>Communication</b></a> ·
@@ -28,13 +28,15 @@ Sovereign Zero is a four-node blockchain lab written in Go. Send a signed paymen
 
 ## Block explorer
 
-**Phase 4** adds a read-only browser view of the four-voter ledger. Explore a recorded run from the repository root with Go 1.27+.
+**[Open Sovereign Zero Explorer ↗](https://sovereign-zero-lab-04.quicktoast8192.chatgpt.site)** to browse 24 recorded blocks and eight accounts from a four-voter test run. No installation required.
+
+To run the same read-only **Phase 4** demo locally, use Go 1.27+ from the repository root.
 
 ```sh
 go run ./cmd/sznet explore-demo
 ```
 
-Open **`http://127.0.0.1:8787/`**. The [recording](internal/explorer/web/snapshot.json) contains 24 blocks and eight accounts from a disposable local network. It needs no wallet, password or running voter. The binary serves all assets locally.
+Open **`http://127.0.0.1:8787/`**. The binary serves the [recording](internal/explorer/web/snapshot.json) and all assets locally. You don’t need a wallet, password or running voter.
 
 **Find the handover.** Press `/`, enter `13` and follow the previous block link. Voter 04 signed block 12. After it stopped, voter 03 signed block 13. Open the transfer ID or either account to see how the payment fits into the ledger.
 
