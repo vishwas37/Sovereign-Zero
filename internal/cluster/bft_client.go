@@ -13,8 +13,7 @@ import (
 	"github.com/vishwas37/Sovereign-Zero/ledger"
 )
 
-// The wallet is a replaceable round coordinator, never a validator. Round
-// numbers only order promises at a height. Safety does not depend on clocks.
+// Bound each peer independently. Distributed phases also have a slot budget.
 func parallel(ctx context.Context, fn func(context.Context, uint64)) {
 	var wg sync.WaitGroup
 	for id := uint64(1); id <= Count; id++ {
@@ -35,8 +34,20 @@ func (c Config) exchange(ctx context.Context, path string, msg any) ([Count][]by
 	if len(raw) > limit {
 		return replies, errors.New("BFT message too large")
 	}
+	if c.local != nil {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, phaseBudget)
+		defer cancel()
+	}
 	parallel(ctx, func(ctx context.Context, id uint64) {
-		if data, err := c.request(ctx, id, "/bft/"+path, raw); err == nil {
+		var data []byte
+		var err error
+		if c.local != nil && c.local.n.id == id {
+			data, err = c.local.localStep("/bft/"+path, raw)
+		} else {
+			data, err = c.request(ctx, id, "/bft/"+path, raw)
+		}
+		if err == nil {
 			replies[id-1] = data
 		}
 	})
@@ -194,7 +205,7 @@ func (c Config) proposeBFT(ctx context.Context, n *ledger.Network, tx []byte, ro
 		return p, err
 	}
 	if required != nil {
-		if tx != nil && !matches(required, tx) {
+		if !c.Distributed() && tx != nil && !matches(required, tx) {
 			return p, errors.New("a different payment is prepared, run recover before signing again")
 		}
 		p.Block = required
@@ -225,6 +236,9 @@ func (c Config) votes(ctx context.Context, n *ledger.Network, p proposalProof, p
 }
 
 func (c Config) submitBFT(ctx context.Context, tx []byte) (*ledger.Network, error) {
+	if c.Distributed() {
+		return c.submitDistributed(ctx, tx)
+	}
 	if tx != nil {
 		if _, err := ledger.DecodeTransfer(tx); err != nil {
 			return nil, err
@@ -235,28 +249,35 @@ func (c Config) submitBFT(ctx context.Context, tx []byte) (*ledger.Network, erro
 		return nil, err
 	}
 	n := r.chain
-	p, err := c.proposeBFT(ctx, n, tx, uint64(time.Now().UnixMilli()))
-	if err != nil {
+	if err := c.coordinate(ctx, n, tx, uint64(time.Now().UnixMilli())); err != nil {
 		return nil, err
+	}
+	return n, nil
+}
+
+func (c Config) coordinate(ctx context.Context, n *ledger.Network, tx []byte, round uint64) error {
+	p, err := c.proposeBFT(ctx, n, tx, round)
+	if err != nil {
+		return err
 	}
 	prepared, err := c.votes(ctx, n, p, ledger.Prepare, p)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	final, err := c.votes(ctx, n, p, ledger.Commit, prepared)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	raw, err := json.Marshal(final)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	if err = n.Apply(raw); err != nil {
-		return nil, err
+		return err
 	}
 	replies, err := c.exchange(ctx, "install", final)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	installed := 0
 	for _, raw := range replies {
@@ -265,12 +286,15 @@ func (c Config) submitBFT(ctx context.Context, tx []byte) (*ledger.Network, erro
 		}
 	}
 	if installed < ledger.Quorum {
-		return nil, errors.New("commit certificate formed, installation uncertain, check status and recover")
+		return errors.New("commit certificate formed, installation uncertain, check status and recover")
 	}
-	return n, nil
+	return nil
 }
 
 func (c Config) Recover(ctx context.Context) (*ledger.Network, error) {
+	if c.Distributed() {
+		return nil, errors.New("distributed validators recover automatically")
+	}
 	return c.submitBFT(ctx, nil)
 }
 
@@ -347,8 +371,14 @@ func (c Config) Preflight(ctx context.Context, out io.Writer) error {
 		if err != nil {
 			return fmt.Errorf("voter %d: %w", id, err)
 		}
-		if s.Prepared {
-			return fmt.Errorf("voter %d has an unresolved prepared payment", id)
+		if c.Distributed() {
+			current := slot(time.Now())
+			if s.Slot < current-1 || s.Slot > current+1 || s.Term > current+1 {
+				return fmt.Errorf("voter %d clock or promise out of range", id)
+			}
+		}
+		if s.Prepared || s.Queued {
+			return fmt.Errorf("voter %d has an unresolved payment", id)
 		}
 		if _, err = c.Replay(ctx, s); err != nil {
 			return fmt.Errorf("voter %d: %w", id, err)
@@ -357,6 +387,11 @@ func (c Config) Preflight(ctx context.Context, out io.Writer) error {
 			return errors.New("histories differ, stop submitting and sync")
 		}
 		reference = s
+	}
+	if c.Distributed() {
+		if _, err := fmt.Fprintf(out, "Distributed roster=%s, coordinator slot=%s\n", c.Fingerprint(), slotDuration); err != nil {
+			return err
+		}
 	}
 	_, err := fmt.Fprintf(out, "Private BFT rehearsal passed: 4 matching histories, quorum 3, earliest TLS expiry %s\nchain=%s height=%d tip=%s\n", expiry.UTC().Format(time.RFC3339), reference.Chain, reference.Height, reference.Tip)
 	return err

@@ -1,6 +1,7 @@
 package cluster
 
 import (
+	"bytes"
 	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/tls"
@@ -10,6 +11,7 @@ import (
 	"fmt"
 	"math/big"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -101,18 +103,37 @@ func (c Config) identity(leaf *x509.Certificate) int {
 	return -1
 }
 
-func (c *Config) connect(id uint64, keys *vault.Keys) error {
+func (c Config) tlsKey(id uint64, keys *vault.Keys) (*mldsa.PrivateKey, error) {
 	if id > Observer || c.pins[id] == nil {
-		return errors.New("missing TLS identity")
+		return nil, errors.New("missing TLS identity")
 	}
 	seed, err := keys.Get(tlsSeed)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer clear(seed)
 	key, err := mldsa.NewPrivateKey(mldsa.MLDSA87(), seed)
 	if err != nil || !key.PublicKey().Equal(c.pins[id].PublicKey) {
-		return errors.New("TLS seed mismatch")
+		return nil, errors.New("TLS seed mismatch")
+	}
+	return key, nil
+}
+func (c Config) checkTLSKey(id uint64, keys *vault.Keys) error {
+	_, err := c.tlsKey(id, keys)
+	return err
+}
+
+func (c *Config) connect(id uint64, keys *vault.Keys) error {
+	pin, err := keys.Get(rosterPin)
+	if c.Distributed() || !errors.Is(err, os.ErrNotExist) {
+		expected := c.fingerprint()
+		if err != nil || !c.Distributed() || !bytes.Equal(pin, expected[:]) {
+			return errors.New("network does not match pinned roster")
+		}
+	}
+	key, err := c.tlsKey(id, keys)
+	if err != nil {
+		return err
 	}
 	pair := tls.Certificate{Certificate: [][]byte{c.Certs[id]}, PrivateKey: key, Leaf: c.pins[id]}
 	base := &tls.Config{MinVersion: tls.VersionTLS13, MaxVersion: tls.VersionTLS13,
@@ -186,6 +207,29 @@ func (c Config) authorize(r *http.Request) int {
 		return -1
 	}
 	id := c.identity(r.TLS.PeerCertificates[0])
+	if c.Distributed() {
+		voter := id >= 1 && id <= Count
+		if r.Method == http.MethodGet && (voter || id == 0 || id == Observer) {
+			return id
+		}
+		if r.Method == http.MethodPost {
+			switch r.URL.Path {
+			case "/bft/queue":
+				if id == 0 {
+					return id
+				}
+			case "/bft/install":
+				if id == 0 || voter {
+					return id
+				}
+			case "/bft/begin", "/bft/prepare", "/bft/commit":
+				if voter {
+					return id
+				}
+			}
+		}
+		return -1
+	}
 	switch {
 	case c.IsBFT() && r.Method == http.MethodPost && id == 0 && strings.HasPrefix(r.URL.Path, "/bft/"):
 		return id

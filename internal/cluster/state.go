@@ -31,16 +31,21 @@ type Config struct {
 	pins    [Count + 2]*x509.Certificate
 	clients [Count]*http.Client
 	server  *tls.Config
+	local   *bftVoter
 }
 
 func nodeDir(home string, id uint64) string { return filepath.Join(home, fmt.Sprintf("node-%d", id)) }
 func Wallet(home string) ledger.Store       { return ledger.Store{Home: filepath.Join(home, "client")} }
 
+func validEndpoint(h string, ep netip.AddrPort) bool {
+	return ep.String() == h && ep.Addr().Is4() && (ep.Addr().IsLoopback() || ep.Addr().IsPrivate()) && ep.Port() != 0
+}
+
 func checkHosts(hosts [Count]string) error {
 	seen := map[string]bool{}
 	for _, h := range hosts {
 		ep, err := netip.ParseAddrPort(h)
-		if err != nil || ep.String() != h || !ep.Addr().Is4() || !(ep.Addr().IsLoopback() || ep.Addr().IsPrivate()) || ep.Port() == 0 || seen[h] {
+		if err != nil || !validEndpoint(h, ep) || seen[h] {
 			return fmt.Errorf("need four distinct private or loopback IPv4 endpoints, got %q", h)
 		}
 		seen[h] = true
@@ -56,7 +61,7 @@ func InitBFT(home string, hosts [Count]string, pass []byte) error {
 	return initNetwork(home, hosts, pass, ledger.BFTVersion)
 }
 
-func (c Config) IsBFT() bool { return c.Genesis.Version == ledger.BFTVersion }
+func (c Config) IsBFT() bool { return ledger.IsBFT(c.Genesis.Version) }
 
 func initNetwork(home string, hosts [Count]string, pass []byte, version string) error {
 	if err := checkHosts(hosts); err != nil {

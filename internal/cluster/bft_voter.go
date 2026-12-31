@@ -19,8 +19,8 @@ import (
 	"github.com/vishwas37/Sovereign-Zero/ledger"
 )
 
-// Only the authenticated wallet relays messages. Its choice of which three
-// signed reports to present is untrusted. A voter verifies the entire proof.
+// The v1 wallet or v2 scheduled validator relays a quorum of signed reports.
+// Every voter checks the complete proof.
 type begin struct {
 	Height, Round uint64
 	Transaction   []byte
@@ -48,6 +48,7 @@ type bftDisk struct {
 	Round    uint64
 	Voted    bool
 	Prepared *ledger.Certificate
+	Pending  []byte `json:",omitempty"`
 }
 
 func (d *bftDisk) save(dir string) error { return saveImage(dir, "bft", d) }
@@ -79,6 +80,9 @@ func restoreBFT(n *node) (*bftVoter, error) {
 			return nil, err
 		}
 	}
+	if d.Pending != nil && (!n.cfg.Distributed() || validatePayment(n.chain, d.Pending) != nil) {
+		return nil, bad
+	}
 	if d.Prepared != nil && (d.Prepared.Round > d.Round || n.chain.CheckCertificate(*d.Prepared, ledger.Prepare) != nil) {
 		return nil, bad
 	}
@@ -98,6 +102,14 @@ func (v *bftVoter) start(b begin) (response, error) {
 	n := v.n
 	if b.Height != n.chain.Height()+1 || b.Round <= v.d.Round {
 		return response{}, errors.New("stale height or round")
+	}
+	if n.cfg.Distributed() {
+		if err := validatePayment(n.chain, b.Transaction); err != nil {
+			return response{}, err
+		}
+		if v.d.Pending == nil {
+			v.d.Pending = b.Transaction
+		}
 	}
 	v.d.Round = b.Round
 	v.d.Voted = false
@@ -210,6 +222,7 @@ func (v *bftVoter) install(raw []byte) error {
 	v.d.Round = 0
 	v.d.Voted = false
 	v.d.Prepared = nil
+	v.d.Pending = nil
 	return v.persist()
 }
 
@@ -239,12 +252,12 @@ func (v *bftVoter) handle(path string, raw []byte) (any, error) {
 func (v *bftVoter) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	n := v.n
 	role := n.cfg.authorize(r)
-	if role != 0 && role != Observer {
+	if role < 0 {
 		http.Error(w, "forbidden", 403)
 		return
 	}
 	var raw []byte
-	if r.Method == http.MethodPost && role == 0 {
+	if r.Method == http.MethodPost {
 		var err error
 		raw, err = io.ReadAll(http.MaxBytesReader(w, r.Body, limit))
 		if err != nil {
@@ -255,7 +268,7 @@ func (v *bftVoter) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "forbidden", 403)
 		return
 	}
-	data, err := v.process(r, raw)
+	data, err := v.process(r, raw, uint64(role))
 	if err != nil {
 		http.Error(w, "rejected", 409)
 		return
@@ -265,22 +278,23 @@ func (v *bftVoter) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Write(data)
 }
 
-func (v *bftVoter) process(r *http.Request, raw []byte) ([]byte, error) {
+func (v *bftVoter) process(r *http.Request, raw []byte, id uint64) ([]byte, error) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	if v.halted {
 		return nil, errors.New("voter halted")
 	}
 	if r.Method == http.MethodPost {
-		result, err := v.handle(r.URL.Path, raw)
-		if err != nil {
-			return nil, err
-		}
-		return json.Marshal(result)
+		return v.post(id, r.URL.Path, raw, time.Now())
 	}
 	n := v.n
 	if r.URL.Path == "/status" {
 		s := Status{ID: n.id, Chain: n.chain.ID(), Tip: n.chain.Tip(), Height: n.chain.Height(), Term: v.d.Round, Prepared: v.d.Prepared != nil, Challenge: r.URL.Query().Get("challenge")}
+		if n.cfg.Distributed() {
+			s.Slot = slot(time.Now())
+			s.Leader = coordinator(s.Slot)
+			s.Queued = v.d.Pending != nil
+		}
 		if len(s.Challenge) > 64 {
 			return nil, errors.New("invalid challenge")
 		}
@@ -308,8 +322,16 @@ func runBFT(ctx context.Context, n *node) error {
 	server := &http.Server{TLSConfig: n.cfg.server, Handler: v, ReadHeaderTimeout: 2 * time.Second, ReadTimeout: 4 * time.Second, WriteTimeout: 6 * time.Second, IdleTimeout: 10 * time.Second, MaxHeaderBytes: 8192}
 	stopped := make(chan error, 1)
 	go func() { stopped <- server.ServeTLS(ln, "", "") }()
+	ctx, cancel := context.WithCancel(ctx)
+	var workers sync.WaitGroup
+	if n.cfg.Distributed() {
+		workers.Go(func() { v.worker(ctx, 100*time.Millisecond, v.drive) })
+		workers.Go(func() { v.worker(ctx, time.Second, func(ctx context.Context, _ time.Time) { v.catchUp(ctx) }) })
+	}
 	defer func() {
+		cancel()
 		server.Close()
+		workers.Wait()
 		v.mu.Lock()
 		v.halted = true
 		v.mu.Unlock()

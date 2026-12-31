@@ -5,6 +5,7 @@ import (
 	"crypto/mldsa"
 	"encoding/json"
 	"errors"
+	"maps"
 	"time"
 )
 
@@ -27,7 +28,7 @@ type Network struct {
 }
 
 func (m Manifest) Open() (*Network, error) {
-	if (m.Version != NetworkVersion && m.Version != BFTVersion) || m.Supply != Supply || !ValidAddress(m.Treasury) {
+	if (m.Version != NetworkVersion && !IsBFT(m.Version)) || m.Supply != Supply || !ValidAddress(m.Treasury) {
 		return nil, errors.New("invalid network genesis")
 	}
 	n := &Network{version: m.Version, Chain: &Chain{accounts: map[string]Account{m.Treasury: {Balance: Supply}}}}
@@ -110,7 +111,7 @@ func (n *Network) Apply(data []byte) error {
 
 func (n *Network) ApplyRecord(data []byte) (NetworkHeader, error) {
 	raw := data
-	if n.version == BFTVersion {
+	if IsBFT(n.version) {
 		c, err := DecodeCertificate(data)
 		if err != nil {
 			return NetworkHeader{}, err
@@ -131,3 +132,14 @@ func (n *Network) ApplyRecord(data []byte) (NetworkHeader, error) {
 	n.height, n.last, n.tip = h.Height, h.Unix, digest(raw)
 	return h, nil
 }
+
+// Snapshot isolates a coordinator from concurrent changes to its local voter.
+func (n *Network) Snapshot() *Network {
+	copyNetwork := *n
+	state := *n.Chain
+	state.accounts = maps.Clone(n.accounts)
+	copyNetwork.Chain = &state
+	return &copyNetwork
+}
+
+func (n *Network) CheckTransfer(tx Transfer) error { return n.validate(tx) }

@@ -1,0 +1,32 @@
+[Unit]
+Description=Sovereign Zero private validator %i
+Wants=network-online.target time-sync.target
+After=network-online.target time-sync.target
+StartLimitIntervalSec=120
+StartLimitBurst=3
+
+[Service]
+Type=simple
+User=sovereign
+Group=sovereign
+UMask=0077
+LoadCredential=pass:/etc/sovereign/validator.pass
+ExecStart=/usr/local/bin/sznet -home /var/lib/sovereign/validator -pass-file %d/pass run %i
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=20
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/sovereign/validator
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+ProtectKernelModules=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+CapabilityBoundingSet=
+LimitCORE=0
+
+[Install]
+WantedBy=multi-user.target

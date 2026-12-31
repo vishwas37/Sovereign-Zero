@@ -28,6 +28,9 @@ func mustOK(t *testing.T, err error) {
 }
 
 func newBFTLab(t *testing.T) *bftLab {
+	return newVersionedLab(t, ledger.BFTVersion)
+}
+func newVersionedLab(t *testing.T, version string) *bftLab {
 	t.Helper()
 	l := &bftLab{}
 	l.wallet = Wallet(t.TempDir())
@@ -39,7 +42,7 @@ func newBFTLab(t *testing.T) *bftLab {
 	mustOK(t, err)
 	_, err = l.wallet.NewWallet("bob")
 	mustOK(t, err)
-	l.cfg.Genesis = ledger.Manifest{Version: ledger.BFTVersion, Treasury: treasury, Supply: ledger.Supply}
+	l.cfg.Genesis = ledger.Manifest{Version: version, Treasury: treasury, Supply: ledger.Supply}
 	for i := range Count {
 		k, err := mldsa.GenerateKey(mldsa.MLDSA87())
 		mustOK(t, err)

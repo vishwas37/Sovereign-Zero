@@ -1,5 +1,7 @@
 # Phase 5 · Four-validator BFT lab
 
+For **Phase 6**, use the [distributed testnet guide](distributed.md) to set up independent operators and automatic coordination.
+
 [Overview](../README.md) · [Operator guide](operations.md) · [Rehearsal](../scripts/bft.py) · [Voting tests](../internal/cluster/bft_test.go)
 
 This experiment asks whether an independent reader can verify a payment when one validator is unreliable. It uses four fixed validators, signed reports, two voting phases and an authenticated client that relays the messages. Keep all endpoints on loopback or an isolated private network. SVRZ is a disposable test unit.

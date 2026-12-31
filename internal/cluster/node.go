@@ -24,7 +24,9 @@ import (
 type Status struct {
 	ID, Leader, Term, Height uint64
 	Chain, Tip, Challenge    string
-	Prepared                 bool `json:",omitempty"`
+	Queued                   bool   `json:",omitempty"`
+	Slot                     uint64 `json:",omitempty"`
+	Prepared                 bool   `json:",omitempty"`
 }
 type view struct {
 	Status

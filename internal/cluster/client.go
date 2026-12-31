@@ -48,6 +48,9 @@ func (c Config) Inspect(ctx context.Context, id uint64) (Status, error) {
 	if _, err := hex.DecodeString(s.Tip); err != nil {
 		return Status{}, errors.New("invalid status tip")
 	}
+	if c.Distributed() && (s.Slot == 0 || s.Leader != coordinator(s.Slot)) {
+		return Status{}, errors.New("inconsistent coordinator report")
+	}
 	return s, nil
 }
 
@@ -111,8 +114,8 @@ func (c Config) Sign(ctx context.Context, w ledger.Store, from, to string, amoun
 	return append(data, '\n'), nil
 }
 
-// Submit never automatically re-signs or retries. Verify the returned block
-// against the original transfer and a fresh signed tip before reporting it.
+// Submit never re-signs a payment. Distributed validators can keep working
+// on the same signed bytes even if the caller times out.
 func (c Config) Submit(ctx context.Context, raw []byte) (*ledger.Network, error) {
 	if c.IsBFT() {
 		if raw == nil {

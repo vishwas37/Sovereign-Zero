@@ -1,5 +1,7 @@
 # Sovereign Zero operator guide
 
+For **Phase 6**, use the [distributed testnet guide](distributed.md) to set up independent operators and automatic coordination.
+
 [Project overview](../README.md) · [Wallet commands](#wallet-commands) · [Keys](#key-management) · [Migration](#migrate-an-existing-chain) · [Troubleshooting](#troubleshooting) · [Tests](#reproduce-the-tests)
 
 Use Linux, [Go 1.27 or newer](https://go.dev/dl/) and a private local filesystem that supports hard links, file locking, atomic rename and directory sync. Run commands from the repository root. Python 3.9+ runs the process tests. The first build downloads the modules pinned in [go.mod](../go.mod).

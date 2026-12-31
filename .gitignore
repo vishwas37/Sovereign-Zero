@@ -24,3 +24,8 @@ coverage.out
 **/bft.state
 **/.bft-*
 *.proof.json
+
+.sz-six/
+**/public.json
+**/network.json
+**/roster.json

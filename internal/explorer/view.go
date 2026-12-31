@@ -60,7 +60,9 @@ type snapshot struct {
 func poll(ctx context.Context, c source, m ledger.Manifest, last snapshot) snapshot {
 	v := snapshot{Mode: "live", History: last.History, Verified: last.Verified}
 	v.Consensus = "raft"
-	if m.Version == ledger.BFTVersion {
+	if m.Version == ledger.DistributedVersion {
+		v.Consensus = "distributed"
+	} else if m.Version == ledger.BFTVersion {
 		v.Consensus = "bft"
 	}
 	var reports [cluster.Count]cluster.Status
@@ -71,6 +73,9 @@ func poll(ctx context.Context, c source, m ledger.Manifest, last snapshot) snaps
 			v.Voters[i].ID = id
 			if s, err := c.Inspect(ctx, id); err == nil && s.ID == id {
 				reports[i] = s
+				if m.Version == ledger.DistributedVersion {
+					s.Term = s.Slot
+				}
 				v.Voters[i] = voter{id, true, s.Height, s.Tip, s.Leader, s.Term}
 			}
 		})

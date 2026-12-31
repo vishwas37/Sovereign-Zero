@@ -91,9 +91,9 @@ function voters(compact) {
   const leader=active.find(v=>v.leader===v.id && active.filter(x=>x.leader===v.id && x.term===v.term).length>=3);
   const matched=active.filter(v=>v.tip===historyData?.tip).length;
   const rows=state.voters.map(v=>{
-    const role=!v.online?'Offline':state.consensus==='bft'?'Validator':leader?.id===v.id?'Leader':!v.leader?'Electing':v.leader===v.id?'Candidate':'Follower';
+    const role=!v.online?'Offline':state.consensus==='distributed'?(leader?.id===v.id?'Coordinator':'Validator'):state.consensus==='bft'?'Validator':leader?.id===v.id?'Leader':!v.leader?'Electing':v.leader===v.id?'Candidate':'Follower';
     return `<button class="node" data-open="voter" data-id="${v.id}">
-    <i>${icon('nodes')}</i>Voter 0${v.id}<small class="${role==='Leader'?'lead':''}">${role}</small>
+    <i>${icon('nodes')}</i>Voter 0${v.id}<small class="${['Coordinator','Leader'].includes(role)?'lead':''}">${role}</small>
     <span>${v.online?'#'+number(v.height):'—'}</span><u class="${!v.online?'off':v.tip!==historyData?.tip?'lag':''}"></u></button>`;
   }).join('');
   return `<section class="card voters">${title('Network voters',`<span class="online">${active.length}/4 online</span>`)}
@@ -152,7 +152,7 @@ function detail(type,id) {
   if(type==='voter'){
     const v=state.voters[Number(id)-1];
     name='Voter 0'+v.id;
-    rows=v.online?[['Height',number(v.height)],...(state.consensus==='bft' ? [['Consensus','BFT · 3 of 4'],['Open round',v.term||'None']] : [['Reported leader',v.leader?'Voter 0'+v.leader:'Election in progress'],['Term',v.term]]),['Reported tip',full(v.tip)],['Matches displayed tip',v.tip===historyData?.tip?'Yes':'No']]:[['Status','Unavailable']];
+    rows=v.online?[['Height',number(v.height)],...(state.consensus==='distributed' ? [['Consensus','Distributed BFT · 3 of 4'],['Time slot',v.term],['Coordinator','Voter 0'+v.leader]] : state.consensus==='bft' ? [['Consensus','BFT · 3 of 4'],['Open round',v.term||'None']] : [['Reported leader',v.leader?'Voter 0'+v.leader:'Election in progress'],['Term',v.term]]),['Reported tip',full(v.tip)],['Matches displayed tip',v.tip===historyData?.tip?'Yes':'No']]:[['Status','Unavailable']];
   } else if(type==='account'){
     const a=accounts.find(x=>x.id===id);
     name=id===historyData.treasury?'Treasury':'Account';
@@ -230,7 +230,7 @@ async function update() {
     state=next;
     lastSuccess=Date.now();
     if(changed){index(state.history);offset=0;}
-    $('#mode').textContent=state.mode==='demo'?'Recorded demo':state.consensus==='bft'?'BFT observer':'Raft observer';
+    $('#mode').textContent=state.mode==='demo'?'Recorded demo':state.consensus==='distributed'?'Distributed BFT':state.consensus==='bft'?'BFT observer':'Raft observer';
     $('#sync').textContent=(state.mode==='demo'?'Recorded ':'Last observation ')+date(state.observed);
     message(next.mode==='live' && Date.now()-Date.parse(next.observed)>12000 ? 'Observation delayed.' : '');
     if(refresh){

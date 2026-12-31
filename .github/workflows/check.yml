@@ -26,8 +26,24 @@ jobs:
           python3 scripts/network.py ./sznet
       - name: Exercise BFT quorum, recovery and offline proof verification
         run: python3 -B scripts/bft.py ./sznet
+      - name: Exercise distributed takeover and independent catch-up
+        run: python3 -B scripts/distributed.py ./sznet
       - name: Migrate both legacy chains from the Phase 2 source
         run: |
           old=$(mktemp -d)
           git archive 730d0cd170f1eab39f288a0c2e39e6d2cc592a2f | tar -x -C "$old"
           python3 -B scripts/migration.py "$old"
+
+  private-testnet:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.27.x'
+          cache: false
+      - name: Exercise independent roles on an internal Docker network
+        run: python3 -B scripts/distributed.py --docker

@@ -21,6 +21,10 @@ import (
 )
 
 const usage = `sznet [-home .sznet] [-pass-file FILE] [-observer] command
+  enroll client|observer|ID [IP:PORT]      create local keys and public.json
+  assemble DIRECTORY                      print a distributed roster as JSON
+  join FILE FINGERPRINT                   pin a trusted distributed roster once
+  queue FROM TO AMOUNT                    queue payment and exit before confirmation
   migrate NEW_HOME                        copy a stopped Phase 2 network
   passwd client|observer|1|2|3|4           rewrap keys (optional -new-pass-file FILE)
   init [IP:PORT IP:PORT IP:PORT IP:PORT]   create four private Raft voters
@@ -74,6 +78,9 @@ func run(home, passFile, newFile string, observer bool, args []string) error {
 		}
 		return explorer.Serve(ctx, uint16(port), &c)
 	}
+	if cmd == "assemble" && len(args) == 1 {
+		return assemble(args[0])
+	}
 	if cmd == "check-proof" && len(args) == 1 {
 		c, err := cluster.Load(home)
 		if err != nil {
@@ -89,11 +96,21 @@ func run(home, passFile, newFile string, observer bool, args []string) error {
 	if observer && cmd != "status" && cmd != "verify" && cmd != "proof" && cmd != "preflight" {
 		return errors.New("observer only supports status, verify, preflight, proofs and the explorer")
 	}
-	pass, err := vault.Password(passFile, cmd == "init" || cmd == "init-bft" || cmd == "migrate")
+	pass, err := vault.Password(passFile, cmd == "init" || cmd == "init-bft" || cmd == "enroll" || cmd == "migrate")
 	if err != nil {
 		return err
 	}
 	defer clear(pass)
+	if cmd == "enroll" {
+		return enrollment(home, args, pass)
+	}
+	if cmd == "join" && len(args) == 2 {
+		if err := cluster.Join(home, args[0], args[1], pass); err != nil {
+			return err
+		}
+		fmt.Println("Pinned distributed roster", args[1])
+		return nil
+	}
 	if cmd == "migrate" && len(args) == 1 {
 		return cluster.Migrate(home, args[0], pass)
 	}
@@ -182,7 +199,9 @@ func run(home, passFile, newFile string, observer bool, args []string) error {
 				continue
 			}
 			count++
-			if c.IsBFT() {
+			if c.Distributed() {
+				fmt.Printf("node=%d mode=distributed slot=%d coordinator=%d height=%d tip=%s queued=%t prepared=%t\n", id, s.Slot, s.Leader, s.Height, s.Tip, s.Queued, s.Prepared)
+			} else if c.IsBFT() {
 				fmt.Printf("node=%d mode=bft round=%d height=%d tip=%s prepared=%t\n", id, s.Term, s.Height, s.Tip, s.Prepared)
 			} else {
 				fmt.Printf("node=%d leader=%d term=%d height=%d tip=%s\n", id, s.Leader, s.Term, s.Height, s.Tip)
@@ -230,7 +249,7 @@ func run(home, passFile, newFile string, observer bool, args []string) error {
 		v := n.Lookup(a)
 		fmt.Printf("%s %d SVRZ nonce %d at height %d\n", args[0], v.Balance, v.Nonce, n.Height())
 		return nil
-	case (cmd == "pay" || cmd == "sign") && len(args) == 3:
+	case (cmd == "pay" || cmd == "sign" || cmd == "queue") && len(args) == 3:
 		amt, err := strconv.ParseUint(args[2], 10, 64)
 		if err != nil {
 			return err
@@ -238,6 +257,14 @@ func run(home, passFile, newFile string, observer bool, args []string) error {
 		raw, err := c.Sign(ctx, w, args[0], args[1], amt)
 		if err != nil {
 			return err
+		}
+		if cmd == "queue" {
+			height, err := c.Queue(ctx, raw)
+			if err != nil {
+				return err
+			}
+			fmt.Printf("Queued height=%d, settlement pending. Check status before signing again.\n", height)
+			return nil
 		}
 		if cmd == "sign" {
 			_, err = os.Stdout.Write(raw)

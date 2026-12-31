@@ -8,11 +8,12 @@ import (
 )
 
 const (
-	BFTVersion     = "sovereign-zero/bft/v1"
-	Quorum         = 3
-	Prepare        = "prepare"
-	Commit         = "commit"
-	MaxCertificate = 96 << 10
+	DistributedVersion = "sovereign-zero/bft/v2"
+	BFTVersion         = "sovereign-zero/bft/v1"
+	Quorum             = 3
+	Prepare            = "prepare"
+	Commit             = "commit"
+	MaxCertificate     = 96 << 10
 )
 
 // A certificate contains one canonical candidate and exactly three endorsements.
@@ -33,7 +34,7 @@ type statement struct {
 }
 
 func (n *Network) statement(id, round uint64, raw []byte, phase string) (statement, error) {
-	if n.version != BFTVersion || (phase != Prepare && phase != Commit) || round == 0 || id < 1 || id > Voters {
+	if !IsBFT(n.version) || (phase != Prepare && phase != Commit) || round == 0 || id < 1 || id > Voters {
 		return statement{}, errors.New("invalid BFT vote context")
 	}
 	return statement{n.ID(), n.Height() + 1, round, id, digest(raw)}, nil
@@ -49,7 +50,7 @@ func (n *Network) Endorse(key *mldsa.PrivateKey, id, round uint64, raw []byte, p
 	if !key.PublicKey().Equal(n.keys[id-1]) {
 		return Vote{}, errors.New("wrong voter")
 	}
-	sig, err := sign(key, s, BFTVersion+"/"+phase)
+	sig, err := sign(key, s, n.version+"/"+phase)
 	return Vote{id, sig}, err
 }
 func (n *Network) CheckVote(v Vote, round uint64, raw []byte, phase string) error {
@@ -57,7 +58,7 @@ func (n *Network) CheckVote(v Vote, round uint64, raw []byte, phase string) erro
 	if err != nil {
 		return err
 	}
-	return verify(n.keys[v.Voter-1], s, v.Signature, BFTVersion+"/"+phase)
+	return verify(n.keys[v.Voter-1], s, v.Signature, n.version+"/"+phase)
 }
 
 // CheckCertificate validates the candidate at the next height without advancing.
@@ -94,3 +95,5 @@ func DecodeCertificate(data []byte) (Certificate, error) {
 	}
 	return c, nil
 }
+
+func IsBFT(version string) bool { return version == BFTVersion || version == DistributedVersion }
