@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -127,16 +126,11 @@ func Enroll(home string, id uint64, host string, pass []byte) error {
 }
 
 func readPublic(path string, dst any) error {
-	f, err := os.Open(path)
+	data, err := readSetup(path)
 	if err != nil {
 		return err
 	}
-	defer f.Close()
-	data, err := io.ReadAll(io.LimitReader(f, limit+1))
-	if err != nil {
-		return err
-	}
-	if len(data) > limit || json.Unmarshal(data, dst) != nil {
+	if decode(data, dst) != nil {
 		return errors.New("invalid setup file")
 	}
 	canonical, err := json.Marshal(dst)

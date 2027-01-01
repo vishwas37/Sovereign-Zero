@@ -43,7 +43,7 @@ python3 -B scripts/distributed.py
 | Leave three validators running | A later coordinator collects three commit votes. The proof records the successful slot. |
 | Stop a second validator | Two cannot finalise a new transfer. |
 | Restart both validators | They fetch missing certificates without a wallet command. Bob returns 40 SVRZ and finishes with 210. |
-| Stop all four | The observer checks the exported history offline against the trusted tip. |
+| Stop all four | The observer checks the exported history against its pinned roster and trusted tip. A separate reader repeats the check without keys. |
 
 For isolated containers, run `python3 -B scripts/distributed.py --docker`. For separate machines, follow the [private testnet guide](docs/distributed.md). Use a fresh network. The existing Raft and Phase 5 chains keep their original rules and identities.
 
@@ -177,6 +177,8 @@ A signature tells the verifier who authorised a payment. Encryption protects the
 | Passphrases | **Argon2id** | A fresh 16-byte salt, 64 MiB of memory, three passes and four lanes derive the key that protects the master key. |
 | Ledger integrity | **SHA3-384** | Each block commits to its predecessor. Replay checks the links, signatures, supply and account sequence. |
 
+**Phase 6 checks.** Each request checks certificate validity, even over an existing connection. Voters limit concurrent requests per identity and reject ambiguous JSON before acting on it. An offline reader can check the agreed roster fingerprint and the trusted chain tip [without any private keys](docs/distributed.md#verify-without-a-private-key).
+
 **Where trust remains.** Raft tolerates crashes under the assumption that voters follow the protocol. It offers no Byzantine fault tolerance. A leader signature alone cannot prove majority agreement. The separate BFT mode checks commit certificates and depends on durable voting state, independent validator keys and an available coordinator. Its protocol has no formal proof or independent audit. Protect the genesis manifest, voter state and unlocked hosts. History and Raft logs are readable on disk, and network timing and endpoints remain visible.
 
 Both CLIs prompt privately for passphrases. Phase 6 uses a separate passphrase per operator. The older lab initialisers use one passphrase across the lab. [Separate the roles](docs/operations.md#key-management) before distributing directories. Certificates expire after one year and have no automatic renewal.
@@ -194,7 +196,7 @@ These links identify the algorithms and code in use. Sovereign Zero has no indep
 
 ## Test results
 
-**54 Go tests and subtests passed under the race detector** in the Phase 6 local run, including 33 top-level tests and 21 subtests. The process-level checks run separately. See the [current CI status](https://github.com/vishwas37/Sovereign-Zero/actions/workflows/check.yml).
+**60 Go tests and subtests passed under the race detector** in the Phase 6 local run, including 39 top-level tests and 21 subtests. The process-level checks run separately. See the [current CI status](https://github.com/vishwas37/Sovereign-Zero/actions/workflows/check.yml).
 
 | Suite | Result | What it checked |
 | --- | ---: | --- |
@@ -202,6 +204,7 @@ These links identify the algorithms and code in use. Sovereign Zero has no indep
 | [Cluster](internal/cluster/cluster_test.go) and [TLS](internal/cluster/tls_test.go) | **16 passed** | Voter identity, disk recovery, stale replies, certificate checks, role permissions and downgrade rejection |
 | [BFT protocol](internal/cluster/bft_test.go) | **5 passed** | Conflicting votes, restart safety, proof binding, storage failure and interrupted delivery |
 | [Distributed protocol](internal/cluster/distributed_test.go) | **5 passed** | Queue persistence, coordinator rotation, interrupted rounds, role permissions and roster pinning |
+| [Defensive checks](internal/cluster/hardening_test.go) | **6 passed** | Strict messages and proofs, configuration limits, regular files, certificate roles, expiry and request limits |
 | [Distributed processes](scripts/distributed.py) | **Passed** | Independent enrollment, wallet exit, automatic takeover, catch-up, quorum loss and offline verification |
 | [BFT network](scripts/bft.py) | **Passed** | Four processes, quorum loss, catch-up, preflight checks, explorer and offline verification |
 | [Key storage](internal/vault/vault_test.go) | **2 passed** | Incorrect passphrases, file permissions, modified ciphertext and passphrase changes |
@@ -209,6 +212,8 @@ These links identify the algorithms and code in use. Sovereign Zero has no indep
 | [Single-node CLI](scripts/check.sh) | **Passed** | Restart, duplicate rejection and comparison with a trusted checkpoint |
 | [Four-node network](scripts/network.py) | **Passed** | Elections, failover, quorum loss, competing spends, restart, catch-up and observer-only explorer recovery |
 | [Migration](scripts/migration.py) | **Passed** | Both legacy modes kept addresses and committed tips, accepted another transfer and changed passphrases |
+
+The [CI workflow](.github/workflows/check.yml) runs a package-level check against published Go advisories, verifies module checksums and exercises the network in a private Docker environment. Passing those checks does not establish that the consensus protocol is safe under all faults.
 
 ### What happened when the leader stopped?
 

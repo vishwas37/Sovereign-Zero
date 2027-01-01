@@ -181,7 +181,7 @@ func (c Config) proposeBFT(ctx context.Context, n *ledger.Network, tx []byte, ro
 		// Rotate the preferred author. Any valid offer for the exact transaction works.
 		slot := (i + int(n.Height()%Count)) % Count
 		var reply response
-		if json.Unmarshal(replies[slot], &reply) != nil {
+		if decode(replies[slot], &reply) != nil {
 			continue
 		}
 		id, prepared, err := c.checkReport(n, round, reply.Report)
@@ -224,7 +224,7 @@ func (c Config) votes(ctx context.Context, n *ledger.Network, p proposalProof, p
 	}
 	for i, raw := range replies {
 		var v ledger.Vote
-		if json.Unmarshal(raw, &v) != nil || v.Voter != uint64(i+1) || n.CheckVote(v, p.Round, p.Block, phase) != nil {
+		if decode(raw, &v) != nil || v.Voter != uint64(i+1) || n.CheckVote(v, p.Round, p.Block, phase) != nil {
 			continue
 		}
 		qc.Votes = append(qc.Votes, v)
@@ -335,7 +335,7 @@ func (c Config) CheckProof(in io.Reader, tip string) (uint64, error) {
 		return 0, err
 	}
 	var p proof
-	if len(data) > proofLimit || json.Unmarshal(data, &p) != nil || p.Chain != n.ID() {
+	if len(data) > proofLimit || decode(data, &p) != nil || p.Chain != n.ID() {
 		return 0, errors.New("invalid proof or wrong chain")
 	}
 	for i, raw := range p.Records {

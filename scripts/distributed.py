@@ -85,6 +85,7 @@ class Rehearsal:
         p = subprocess.run([self.binary, "assemble", self.public], text=True, check=True,
                            capture_output=True, timeout=20)
         pin = re.search(r"Roster fingerprint: ([a-f0-9]{64})", p.stderr)[1]
+        self.pin = pin
         for role in ROLES:
             root = self.base / role
             roster = root / "roster.json"
@@ -174,6 +175,18 @@ class Rehearsal:
         for i in list(self.active):
             self.stop(i)
         self.cli("observer", "check-proof", tip, data=history)
+        # A separate reader only needs a public manifest and independently held pins.
+        reader = self.base / "offline"
+        reader.mkdir()
+        shutil.copy(self.base / "observer/roster.json", reader / "network.json")
+        for pin in [self.pin, "0" * 64]:
+            check = subprocess.run([self.binary, "-home", reader, "check-proof", tip, pin],
+                                   input=history, text=True, capture_output=True, timeout=15,
+                                   env=dict(os.environ, GORACE="atexit_sleep_ms=0 halt_on_error=1"))
+            if pin == self.pin:
+                require(check.returncode == 0 and "height=2" in check.stdout, check.stderr)
+            else:
+                require(check.returncode != 0 and "fingerprint mismatch" in check.stderr, check.stderr)
         print("PASS  Independent enrollment, automatic takeover, catch-up, quorum loss and offline replay")
 
     def close(self):

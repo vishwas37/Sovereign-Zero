@@ -33,7 +33,7 @@ const usage = `sznet [-home .sznet] [-pass-file FILE] [-observer] command
   sync                                    catch up returning BFT voters
   recover                                 finish a prepared BFT payment
   proof                                   export certified history to stdout
-  check-proof TIP                         verify proof from stdin offline
+  check-proof TIP [FINGERPRINT]           verify proof against trusted roster and tip
   run ID                                  start voter 1..4
   explore [PORT]                          open a local observer (default 8787)
   explore-demo [PORT]                     browse the recorded sample offline
@@ -81,10 +81,25 @@ func run(home, passFile, newFile string, observer bool, args []string) error {
 	if cmd == "assemble" && len(args) == 1 {
 		return assemble(args[0])
 	}
-	if cmd == "check-proof" && len(args) == 1 {
+	if cmd == "check-proof" && (len(args) == 1 || len(args) == 2) {
 		c, err := cluster.Load(home)
 		if err != nil {
 			return err
+		}
+		if len(args) == 2 {
+			if !c.Distributed() || args[1] != c.Fingerprint() {
+				return errors.New("roster fingerprint mismatch")
+			}
+		} else if c.Distributed() {
+			pass, err := vault.Password(passFile, false)
+			if err != nil {
+				return fmt.Errorf("provide the trusted roster fingerprint or observer passphrase: %w", err)
+			}
+			err = c.CheckObserverPin(home, pass)
+			clear(pass)
+			if err != nil {
+				return fmt.Errorf("cannot verify observer pin, supply the trusted roster fingerprint for keyless verification: %w", err)
+			}
 		}
 		height, err := c.CheckProof(os.Stdin, args[0])
 		if err != nil {

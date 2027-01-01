@@ -132,8 +132,9 @@ func TestDistributedInterruptedRound(t *testing.T) {
 func TestDistributedRoleBoundaries(t *testing.T) {
 	c := Config{Genesis: ledger.Manifest{Version: ledger.DistributedVersion}}
 	for i := range c.pins {
-		c.pins[i] = &x509.Certificate{Raw: []byte{byte(i)}}
+		c.pins[i] = &x509.Certificate{Raw: []byte{byte(i)}, NotAfter: time.Now().Add(time.Hour)}
 	}
+	c.self = c.pins[1]
 	for i, cert := range c.pins {
 		voter := i > 0 && i <= Count
 		for path, allowed := range map[string]bool{"queue": i == 0, "begin": voter, "prepare": voter, "commit": voter, "install": voter || i == 0, "other": false} {

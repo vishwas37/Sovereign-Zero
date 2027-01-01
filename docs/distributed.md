@@ -105,7 +105,29 @@ read -r TIP
 ./sznet -home .sz-six/observer check-proof "$TIP" < history.proof.json
 ```
 
-The offline command relies on a trusted local `network.json` and checkpoint. Compare the manifest with the agreed roster before use. A proof by itself cannot establish freshness.
+The observer unlocks its encrypted roster pin and compares it with `network.json` before replaying the proof. This check works offline, including after the transport certificates expire. The trusted tip remains essential. A proof alone cannot establish freshness.
+
+### Verify without a private key
+
+For a separate reader, copy only the public roster as `network.json` into a fresh directory and supply the original 64-character fingerprint and the 96-character tip independently. Use the trusted fingerprint agreed at enrollment. Never take both trust values from the proof provider without independent confirmation.
+
+```sh
+mkdir .sz-six/reader
+cp .sz-six/roster.json .sz-six/reader/network.json
+printf 'Agreed fingerprint? '
+read -r PIN
+printf 'Trusted tip? '
+read -r TIP
+./sznet -home .sz-six/reader check-proof "$TIP" "$PIN" < history.proof.json
+```
+
+Phase 5 retains its existing trusted-manifest command. An explicit Phase 6 fingerprint will fail against a Phase 5 manifest.
+
+### Upgrade an existing Phase 6 lab
+
+Stop new payments and use `preflight` to confirm matching tips and no unfinished transfers. Replace the binary on one host at a time, preserve the existing home and restart the same validator ID. Wait for a matching tip before moving on. Upgrade the wallet and observer too. No re-enrollment or balance migration is needed. Keep machine-generated files intact. Setup, state and lock files must be regular files. The CLI rejects final symlinks and refuses ambiguous network JSON.
+
+Each BFT role has eight concurrent request slots on each validator. Most BFT submissions are capped at 96 KiB. A prepare request can carry three signed reports and has a 512 KiB limit. A busy role can receive HTTP 503. Check the pending flag and the ledger before retrying a payment. These limits apply after authentication. Continue to restrict the network at the host firewall.
 
 ## Run as a service
 

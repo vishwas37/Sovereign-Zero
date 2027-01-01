@@ -132,37 +132,6 @@ func (v *bftVoter) localStep(path string, raw []byte) ([]byte, error) {
 	return v.post(v.n.id, path, raw, time.Now())
 }
 
-func (v *bftVoter) post(id uint64, path string, raw []byte, now time.Time) ([]byte, error) {
-	if v.n.cfg.Distributed() {
-		switch path {
-		case "/bft/queue":
-			if id != 0 {
-				return nil, errors.New("wallet required")
-			}
-			var q queued
-			if err := json.Unmarshal(raw, &q); err != nil {
-				return nil, err
-			}
-			if err := v.enqueue(q); err != nil {
-				return nil, err
-			}
-			return []byte("true"), nil
-		case "/bft/install":
-			// Installation always checks a complete commit certificate.
-		default:
-			var header struct{ Round uint64 }
-			if json.Unmarshal(raw, &header) != nil || header.Round != slot(now) || id != coordinator(header.Round) {
-				return nil, errors.New("not the coordinator for this slot")
-			}
-		}
-	}
-	result, err := v.handle(path, raw)
-	if err != nil {
-		return nil, err
-	}
-	return json.Marshal(result)
-}
-
 // A scheduled validator has no wallet key. It can only resume a payment
 // already signed by its sender. Never hold the voter mutex across an RPC.
 func (v *bftVoter) drive(ctx context.Context, now time.Time) {

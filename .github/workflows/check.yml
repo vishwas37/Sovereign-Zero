@@ -11,12 +11,14 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-      - uses: actions/setup-go@v6
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
         with:
           go-version: '1.27.x'
           cache: false
       - run: test -z "$(gofmt -l cmd ledger internal)"
       - run: go mod verify
+      - name: Check imported packages against published Go advisories
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 -scan=package ./...
       - run: go vet ./...
       - run: go test -race ./...
       - run: sh scripts/check.sh
@@ -41,7 +43,7 @@ jobs:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
         with:
           persist-credentials: false
-      - uses: actions/setup-go@v6
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
         with:
           go-version: '1.27.x'
           cache: false

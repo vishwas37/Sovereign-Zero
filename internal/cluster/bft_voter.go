@@ -10,10 +10,10 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"os"
 	"path/filepath"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/vishwas37/Sovereign-Zero/ledger"
@@ -58,10 +58,11 @@ type bftVoter struct {
 	n      *node
 	d      bftDisk
 	halted bool
+	active [Count + 2]atomic.Int32
 }
 
 func restoreBFT(n *node) (*bftVoter, error) {
-	data, err := os.ReadFile(filepath.Join(n.dir, "bft.state"))
+	data, err := readState(filepath.Join(n.dir, "bft.state"))
 	if err != nil {
 		return nil, err
 	}
@@ -72,7 +73,7 @@ func restoreBFT(n *node) (*bftVoter, error) {
 		return nil, bad
 	}
 	sum := sha3.Sum384(data[48:])
-	if !bytes.Equal(sum[:], data[:48]) || json.Unmarshal(data[48:], d) != nil || d.Chain != n.chain.ID() || d.ID != n.id || (d.Round == 0 && d.Voted) {
+	if !bytes.Equal(sum[:], data[:48]) || decode(data[48:], d) != nil || d.Chain != n.chain.ID() || d.ID != n.id || (d.Round == 0 && d.Voted) {
 		return nil, bad
 	}
 	for _, raw := range d.Records {
@@ -141,7 +142,7 @@ func (c Config) checkReport(n *ledger.Network, round uint64, raw []byte) (uint64
 		return 0, nil, err
 	}
 	var r report
-	if json.Unmarshal(p.Data, &r) != nil || r.Round != round || r.Height != n.Height()+1 || round == 0 {
+	if decode(p.Data, &r) != nil || r.Round != round || r.Height != n.Height()+1 || round == 0 {
 		return 0, nil, errors.New("wrong view")
 	}
 	if r.Prepared != nil {
@@ -226,28 +227,59 @@ func (v *bftVoter) install(raw []byte) error {
 	return v.persist()
 }
 
-func (v *bftVoter) handle(path string, raw []byte) (any, error) {
+// Decode each round exactly once. The scheduler and the state machine
+// must use the same typed value, including for a coordinator's local vote.
+func (v *bftVoter) post(id uint64, path string, raw []byte, now time.Time) ([]byte, error) {
+	distributed := v.n.cfg.Distributed()
+	allowed := func(round uint64) bool {
+		if !distributed {
+			return id == 0
+		}
+		return round == slot(now) && id == coordinator(round)
+	}
+	var result any
+	var err error
 	switch path {
+	case "/bft/queue":
+		var q queued
+		if !distributed || id != 0 || decode(raw, &q) != nil {
+			return nil, errors.New("invalid queue request")
+		}
+		result, err = true, v.enqueue(q)
 	case "/bft/begin":
 		var b begin
-		if json.Unmarshal(raw, &b) == nil {
-			return v.start(b)
+		if decode(raw, &b) != nil || !allowed(b.Round) {
+			return nil, errors.New("invalid round request")
 		}
+		result, err = v.start(b)
 	case "/bft/prepare":
 		var p proposalProof
-		if json.Unmarshal(raw, &p) == nil {
-			return v.prepare(p)
+		if decode(raw, &p) != nil || !allowed(p.Round) {
+			return nil, errors.New("invalid proposal")
 		}
+		result, err = v.prepare(p)
 	case "/bft/commit":
-		var q ledger.Certificate
-		if json.Unmarshal(raw, &q) == nil {
-			return v.commit(q)
+		q, parseErr := ledger.DecodeCertificate(raw)
+		if parseErr != nil || !allowed(q.Round) {
+			return nil, errors.New("invalid prepare certificate")
 		}
+		result, err = v.commit(q)
 	case "/bft/install":
-		return true, v.install(raw)
+		if id != 0 && (!distributed || id > Count) {
+			return nil, errors.New("invalid installer")
+		}
+		result, err = true, v.install(raw)
+	default:
+		return nil, errors.New("invalid BFT request")
 	}
-	return nil, errors.New("invalid BFT request")
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(result)
 }
+
+// Leave room for the remaining identities during slow reads and disk syncs.
+const maxRequestsPerRole = 8
 
 func (v *bftVoter) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	n := v.n
@@ -256,10 +288,20 @@ func (v *bftVoter) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "forbidden", 403)
 		return
 	}
+	active := &v.active[role]
+	defer active.Add(-1)
+	if active.Add(1) > maxRequestsPerRole {
+		http.Error(w, "busy", http.StatusServiceUnavailable)
+		return
+	}
 	var raw []byte
 	if r.Method == http.MethodPost {
+		maxBody := int64(ledger.MaxCertificate)
+		if r.URL.Path == "/bft/prepare" {
+			maxBody = limit // Three signed reports can each contain a prepared proof.
+		}
 		var err error
-		raw, err = io.ReadAll(http.MaxBytesReader(w, r.Body, limit))
+		raw, err = io.ReadAll(http.MaxBytesReader(w, r.Body, maxBody))
 		if err != nil {
 			http.Error(w, "invalid size", 413)
 			return
@@ -281,6 +323,9 @@ func (v *bftVoter) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 func (v *bftVoter) process(r *http.Request, raw []byte, id uint64) ([]byte, error) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
+	if err := r.Context().Err(); err != nil {
+		return nil, err
+	}
 	if v.halted {
 		return nil, errors.New("voter halted")
 	}

@@ -23,7 +23,7 @@ func Migrate(old, dest string, pass []byte) error {
 		return err
 	}
 	for id := uint64(1); id <= Count; id++ {
-		file, err := os.OpenFile(filepath.Join(nodeDir(old, id), "raft.lock"), os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0600)
+		file, err := regularFile(filepath.Join(nodeDir(old, id), "raft.lock"), os.O_CREATE|os.O_RDWR)
 		if err != nil {
 			return err
 		}

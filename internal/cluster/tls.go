@@ -48,6 +48,11 @@ func (c *Config) provision(home string, id uint64, pass []byte) (*vault.Keys, er
 	if err != nil {
 		return nil, err
 	}
+	defer func() {
+		if err != nil {
+			keys.Close()
+		}
+	}()
 	k, err := mldsa.GenerateKey(mldsa.MLDSA87())
 	if err != nil {
 		return nil, err
@@ -71,6 +76,38 @@ func (c *Config) provision(home string, id uint64, pass []byte) (*vault.Keys, er
 	return keys, err
 }
 
+func certificateCurrent(cert *x509.Certificate, now time.Time) bool {
+	return cert != nil && !now.Before(cert.NotBefore) && now.Before(cert.NotAfter)
+}
+
+// Each enrollment has one exact role, with server use reserved for voters.
+func validCertificateRole(leaf *x509.Certificate, id uint64) bool {
+	if id > Observer || leaf.IsCA || leaf.KeyUsage != x509.KeyUsageDigitalSignature ||
+		len(leaf.DNSNames) != 1 || leaf.DNSNames[0] != role(id)+".sz.invalid" ||
+		len(leaf.UnknownExtKeyUsage) != 0 || len(leaf.UnhandledCriticalExtensions) != 0 {
+		return false
+	}
+	wantServer := id >= 1 && id <= Count
+	client, server := false, false
+	for _, usage := range leaf.ExtKeyUsage {
+		switch usage {
+		case x509.ExtKeyUsageClientAuth:
+			if client {
+				return false
+			}
+			client = true
+		case x509.ExtKeyUsageServerAuth:
+			if server {
+				return false
+			}
+			server = true
+		default:
+			return false
+		}
+	}
+	return client && server == wantServer
+}
+
 func (c *Config) parsePins() error {
 	seen := map[string]bool{}
 	for _, v := range c.Genesis.Validators {
@@ -85,7 +122,7 @@ func (c *Config) parsePins() error {
 			return err
 		}
 		pk, ok := leaf.PublicKey.(*mldsa.PublicKey)
-		if !ok || pk.Parameters() != mldsa.MLDSA87() || seen[string(pk.Bytes())] || leaf.IsCA || leaf.SignatureAlgorithm != x509.MLDSA87 || leaf.VerifyHostname(role(uint64(i))+".sz.invalid") != nil {
+		if !ok || pk.Parameters() != mldsa.MLDSA87() || seen[string(pk.Bytes())] || leaf.SignatureAlgorithm != x509.MLDSA87 || !validCertificateRole(leaf, uint64(i)) {
 			return errors.New("invalid or repeated TLS identity")
 		}
 		seen[string(pk.Bytes())] = true
@@ -123,7 +160,7 @@ func (c Config) checkTLSKey(id uint64, keys *vault.Keys) error {
 	return err
 }
 
-func (c *Config) connect(id uint64, keys *vault.Keys) error {
+func (c Config) checkRoster(keys *vault.Keys) error {
 	pin, err := keys.Get(rosterPin)
 	if c.Distributed() || !errors.Is(err, os.ErrNotExist) {
 		expected := c.fingerprint()
@@ -131,10 +168,33 @@ func (c *Config) connect(id uint64, keys *vault.Keys) error {
 			return errors.New("network does not match pinned roster")
 		}
 	}
+	return nil
+}
+
+// CheckObserverPin validates the local join record without opening a network
+// connection. Expired transport credentials do not invalidate historical proofs.
+func (c Config) CheckObserverPin(home string, pass []byte) error {
+	keys, err := Keys(home, Observer, pass)
+	if err != nil {
+		return err
+	}
+	defer keys.Close()
+	return c.checkRoster(keys)
+}
+
+func (c *Config) connect(id uint64, keys *vault.Keys) error {
+	if err := c.checkRoster(keys); err != nil {
+		return err
+	}
 	key, err := c.tlsKey(id, keys)
 	if err != nil {
 		return err
 	}
+	if !certificateCurrent(c.pins[id], time.Now()) {
+		return errors.New("local TLS certificate outside validity window")
+	}
+	c.self = c.pins[id]
+	c.server = nil
 	pair := tls.Certificate{Certificate: [][]byte{c.Certs[id]}, PrivateKey: key, Leaf: c.pins[id]}
 	base := &tls.Config{MinVersion: tls.VersionTLS13, MaxVersion: tls.VersionTLS13,
 		CurvePreferences: []tls.CurveID{tls.SecP384r1MLKEM1024}, Certificates: []tls.Certificate{pair},
@@ -169,7 +229,7 @@ func (c *Config) connect(id uint64, keys *vault.Keys) error {
 			return nil
 		}
 		c.clients[i-1] = &http.Client{
-			Transport:     &http.Transport{TLSClientConfig: cfg, MaxConnsPerHost: 8, IdleConnTimeout: 15 * time.Second, MaxResponseHeaderBytes: 8192},
+			Transport:     &http.Transport{TLSClientConfig: cfg, DisableCompression: true, MaxConnsPerHost: 8, IdleConnTimeout: 15 * time.Second, MaxResponseHeaderBytes: 8192},
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }, Timeout: 6 * time.Second,
 		}
 	}
@@ -206,38 +266,44 @@ func (c Config) authorize(r *http.Request) int {
 	if r.TLS == nil || len(r.TLS.VerifiedChains) == 0 || len(r.TLS.PeerCertificates) != 1 {
 		return -1
 	}
+	// A keep-alive connection can outlive its original TLS handshake.
 	id := c.identity(r.TLS.PeerCertificates[0])
-	if c.Distributed() {
-		voter := id >= 1 && id <= Count
-		if r.Method == http.MethodGet && (voter || id == 0 || id == Observer) {
+	now := time.Now()
+	if id < 0 || !certificateCurrent(c.self, now) || !certificateCurrent(c.pins[id], now) {
+		return -1
+	}
+	if r.Method == http.MethodGet {
+		if r.ContentLength != 0 || len(r.TransferEncoding) != 0 ||
+			(r.URL.Path != "/status" && !strings.HasPrefix(r.URL.Path, "/block/")) {
+			return -1
+		}
+		if c.Distributed() || id == 0 || id == Observer {
 			return id
 		}
-		if r.Method == http.MethodPost {
-			switch r.URL.Path {
-			case "/bft/queue":
-				if id == 0 {
-					return id
-				}
-			case "/bft/install":
-				if id == 0 || voter {
-					return id
-				}
-			case "/bft/begin", "/bft/prepare", "/bft/commit":
-				if voter {
-					return id
-				}
+		return -1
+	}
+	if r.Method != http.MethodPost {
+		return -1
+	}
+	voter := id >= 1 && id <= Count
+	if c.IsBFT() {
+		switch r.URL.Path {
+		case "/bft/queue":
+			if c.Distributed() && id == 0 {
+				return id
+			}
+		case "/bft/install":
+			if id == 0 || (c.Distributed() && voter) {
+				return id
+			}
+		case "/bft/begin", "/bft/prepare", "/bft/commit":
+			if (c.Distributed() && voter) || (!c.Distributed() && id == 0) {
+				return id
 			}
 		}
 		return -1
 	}
-	switch {
-	case c.IsBFT() && r.Method == http.MethodPost && id == 0 && strings.HasPrefix(r.URL.Path, "/bft/"):
-		return id
-	case !c.IsBFT() && r.URL.Path == "/raft" && id >= 1 && id <= Count:
-		return id
-	case !c.IsBFT() && r.URL.Path == "/submit" && id == 0:
-		return id
-	case r.Method == http.MethodGet && (id == 0 || id == Observer):
+	if (r.URL.Path == "/raft" && voter) || (r.URL.Path == "/submit" && id == 0) {
 		return id
 	}
 	return -1

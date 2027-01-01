@@ -36,7 +36,7 @@ func seal(k *mldsa.PrivateKey, id uint64, chain, kind string, data []byte) ([]by
 
 func (c Config) open(chain, kind string, raw []byte) (packet, error) {
 	var p packet
-	if json.Unmarshal(raw, &p) != nil || p.Sender < 1 || p.Sender > Count {
+	if decode(raw, &p) != nil || p.Sender < 1 || p.Sender > Count {
 		return packet{}, errors.New("invalid packet")
 	}
 	key, err := mldsa.NewPublicKey(mldsa.MLDSA87(), c.Genesis.Validators[p.Sender-1])
@@ -73,6 +73,10 @@ func (c Config) incoming(chain string, id uint64, raw []byte) (*pb.Message, erro
 func (c Config) request(ctx context.Context, id uint64, path string, data []byte) ([]byte, error) {
 	if id < 1 || id > Count || c.clients[id-1] == nil {
 		return nil, errors.New("TLS identity required")
+	}
+	now := time.Now()
+	if !certificateCurrent(c.self, now) || !certificateCurrent(c.pins[id], now) {
+		return nil, errors.New("TLS certificate outside validity window")
 	}
 	host, client := c.Hosts[id-1], c.clients[id-1]
 	method := http.MethodGet

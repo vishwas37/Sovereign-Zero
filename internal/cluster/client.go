@@ -37,7 +37,7 @@ func (c Config) Inspect(ctx context.Context, id uint64) (Status, error) {
 	if err != nil {
 		return s, err
 	}
-	if p.Sender != id || json.Unmarshal(p.Data, &s) != nil || s.ID != id || s.Challenge != challenge || s.Chain != n.ID() {
+	if p.Sender != id || decode(p.Data, &s) != nil || s.ID != id || s.Challenge != challenge || s.Chain != n.ID() {
 		return Status{}, errors.New("invalid status")
 	}
 	// A signed status can still contain an invalid tip. Never pass arbitrary

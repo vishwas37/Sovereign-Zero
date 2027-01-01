@@ -31,6 +31,7 @@ type Config struct {
 	pins    [Count + 2]*x509.Certificate
 	clients [Count]*http.Client
 	server  *tls.Config
+	self    *x509.Certificate
 	local   *bftVoter
 }
 
@@ -150,11 +151,11 @@ func Load(home string) (Config, error) {
 }
 func readConfig(home string) (Config, error) {
 	var c Config
-	data, err := os.ReadFile(filepath.Join(home, "network.json"))
+	data, err := readSetup(filepath.Join(home, "network.json"))
 	if err != nil {
 		return c, err
 	}
-	if err = json.Unmarshal(data, &c); err != nil {
+	if err = decode(data, &c); err != nil {
 		return c, err
 	}
 	if _, err = c.Genesis.Open(); err != nil {
@@ -222,7 +223,7 @@ func saveImage(dir, kind string, s any) error {
 }
 
 func restore(dir string, id uint64, chain string) (*disk, *raft.MemoryStorage, error) {
-	data, err := os.ReadFile(filepath.Join(dir, "raft.state"))
+	data, err := readState(filepath.Join(dir, "raft.state"))
 	if err != nil {
 		return nil, nil, err
 	}

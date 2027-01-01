@@ -161,7 +161,7 @@ func Run(ctx context.Context, home string, id uint64, pass []byte) error {
 		return err
 	}
 	dir := nodeDir(home, id)
-	lock, err := os.OpenFile(filepath.Join(dir, "raft.lock"), os.O_CREATE|os.O_RDWR, 0600)
+	lock, err := regularFile(filepath.Join(dir, "raft.lock"), os.O_CREATE|os.O_RDWR)
 	if err != nil {
 		return err
 	}
